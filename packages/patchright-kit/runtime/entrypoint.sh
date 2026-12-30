@@ -7,6 +7,13 @@ REMOTE_UI_ENABLED="${REMOTE_UI_ENABLED:-0}"
 REMOTE_UI_PORT="${REMOTE_UI_PORT:-6080}"
 REMOTE_UI_VNC_PORT="${REMOTE_UI_VNC_PORT:-5900}"
 
+is_truthy() {
+	case "${1:-}" in
+		1|[tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 XVFB_PID=""
 X11VNC_PID=""
 WEBSOCKIFY_PID=""
@@ -46,7 +53,7 @@ forward_signal() {
 trap forward_signal INT TERM
 trap cleanup EXIT
 
-if [ "${PLAYWRIGHT_HEADFUL:-0}" = "1" ]; then
+if is_truthy "${PLAYWRIGHT_HEADFUL:-0}"; then
 	if [ -n "${DISPLAY:-}" ]; then
 		DISPLAY_NUMBER="$DISPLAY"
 	else
@@ -87,7 +94,7 @@ if [ "${PLAYWRIGHT_HEADFUL:-0}" = "1" ]; then
 	export DISPLAY="$DISPLAY_NUMBER"
 
 	# Optional human-in-the-loop Remote UI streaming (x11vnc + noVNC/websockify)
-	if [ "$REMOTE_UI_ENABLED" = "1" ]; then
+	if is_truthy "$REMOTE_UI_ENABLED"; then
 		if [ -n "${REMOTE_UI_PASSWORD:-}" ]; then
 			VNC_PASS_FILE="$(mktemp)"
 			chmod 600 "$VNC_PASS_FILE"

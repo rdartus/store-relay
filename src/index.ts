@@ -74,7 +74,7 @@ export async function main(): Promise<void> {
     url: config.targetStoreUrl || undefined,
     message: "Starting store-relay run",
     data: buildRuntimeLogData(config, resolvedAngle, diagnostics, {
-      version: "0.9.0",
+      version: "0.9.1",
       dry_run: config.dryRun,
       claim_free_games: config.claimFreeGames,
       age_gate_birthdate: config.ageGateBirthdate.raw,
@@ -224,6 +224,17 @@ export async function main(): Promise<void> {
             });
             odysseusScanCounts = scanReport.counts;
 
+            const scanCaptchaBlockedCount = scanReport.offers.filter(
+              (offer) => offer.substatus === "CAPTCHA_BLOCKED",
+            ).length;
+            if (scanCaptchaBlockedCount > 0) {
+              hadError = true;
+              storeErrors.push({
+                storeId: "odysseus",
+                message: `Odysseus scan blocked by challenge on ${scanCaptchaBlockedCount} offer(s)`,
+              });
+            }
+
             const hasActionableOffers = scanReport.offers.some(
               (offer) =>
                 offer.status === "ELIGIBLE_FREE" ||
@@ -249,12 +260,13 @@ export async function main(): Promise<void> {
               if (
                 odysseusClaimCounts.abortedPriceGuard > 0 ||
                 odysseusClaimCounts.abortedAgeGate > 0 ||
+                odysseusClaimCounts.captchaBlocked > 0 ||
                 odysseusClaimCounts.errors > 0
               ) {
                 hadError = true;
                 storeErrors.push({
                   storeId: "odysseus",
-                  message: `Odysseus claim finished with issue(s): errors=${odysseusClaimCounts.errors}, price_guard=${odysseusClaimCounts.abortedPriceGuard}, age_gate=${odysseusClaimCounts.abortedAgeGate}`,
+                  message: `Odysseus claim finished with issue(s): errors=${odysseusClaimCounts.errors}, captcha=${odysseusClaimCounts.captchaBlocked}, price_guard=${odysseusClaimCounts.abortedPriceGuard}, age_gate=${odysseusClaimCounts.abortedAgeGate}`,
                 });
               }
             }

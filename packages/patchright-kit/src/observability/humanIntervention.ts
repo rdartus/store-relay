@@ -6,6 +6,7 @@ import type { StructuredLogger } from "./logger.js";
 export const DEFAULT_HUMAN_CHALLENGE_SELECTORS: SelectorChain = [
   { css: "iframe[src*='hcaptcha']" },
   { css: "iframe[title*='hCaptcha' i]" },
+  { css: ".h_captcha_challenge" },
   { css: "iframe[src*='recaptcha']" },
   { css: "iframe[title*='reCAPTCHA' i]" },
   { css: "iframe[src*='challenges.cloudflare.com']" },
@@ -65,6 +66,7 @@ export interface WaitForHumanInterventionOptions {
   challengeSelectors?: SelectorChain;
   resolvedIndicators?: SelectorChain;
   pollIntervalMs?: number;
+  stableClearPolls?: number;
 }
 
 export interface HumanInterventionResult {
@@ -133,7 +135,9 @@ export async function waitForHumanIntervention(
     challengeSelectors = DEFAULT_HUMAN_CHALLENGE_SELECTORS,
     resolvedIndicators = [],
     pollIntervalMs = 1_500,
+    stableClearPolls = 2,
   } = options;
+  const requiredClearPolls = Math.max(1, stableClearPolls);
 
   if (!remoteUiEnabled || timeoutMs <= 0) {
     const artifacts = diagnostics
@@ -198,6 +202,8 @@ export async function waitForHumanIntervention(
     );
   }
 
+  let clearStreak = 0;
+
   while (Date.now() < deadline) {
     if (resolvedIndicators.length > 0) {
       const resolvedCheck = await isAnyVisible(page, resolvedIndicators, 300);
@@ -220,15 +226,20 @@ export async function waitForHumanIntervention(
       300,
     );
     if (!challengeCheck.needed) {
-      const waitedMs = Date.now() - startedAt;
-      logger.event({
-        step: "HUMAN_INTERVENTION_RESOLVED",
-        status: "SUCCESS",
-        url: page.url(),
-        message: `Human intervention prompt cleared after ${waitedMs}ms`,
-        data: { waited_ms: waitedMs },
-      });
-      return { resolved: true, waitedMs };
+      clearStreak += 1;
+      if (clearStreak >= requiredClearPolls) {
+        const waitedMs = Date.now() - startedAt;
+        logger.event({
+          step: "HUMAN_INTERVENTION_RESOLVED",
+          status: "SUCCESS",
+          url: page.url(),
+          message: `Human intervention prompt cleared after ${waitedMs}ms`,
+          data: { waited_ms: waitedMs, clear_polls: clearStreak },
+        });
+        return { resolved: true, waitedMs };
+      }
+    } else {
+      clearStreak = 0;
     }
 
     const remaining = deadline - Date.now();

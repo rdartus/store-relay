@@ -10,6 +10,7 @@ import {
   findFirstVisible,
   isAnyVisible,
   resolveSelector,
+  sendInterventionWebhook,
   waitForDomStable,
   waitForHumanIntervention,
   type ArtifactRefs,
@@ -203,35 +204,78 @@ async function findCheckoutSurfaceOnce(
   return null;
 }
 
+interface ChallengeHandlingResult {
+  blocked: boolean;
+  waitedMs: number;
+  reason?: string;
+}
+
 async function handleChallengeIfPresent(
   page: Page,
   options: ClaimSingleOfferOptions,
   gameTitle: string,
   contextLabel: string,
-): Promise<boolean> {
+  resolvedIndicators?: SelectorChain,
+): Promise<ChallengeHandlingResult> {
   const challenge = await detectHumanIntervention(page, undefined, 400);
   if (!challenge.needed) {
-    return false;
+    return { blocked: false, waitedMs: 0 };
   }
 
+  const reasonLabel = `${contextLabel} (${challenge.selectorText ?? "challenge"})`;
   const hi = options.humanIntervention;
   if (hi?.enabled && hi.timeoutMs > 0) {
-    await waitForHumanIntervention(page, {
-      reason: `${contextLabel} (${challenge.selectorText ?? "challenge"})`,
-      logger: options.logger,
-      diagnostics: options.diagnostics,
-      remoteUiEnabled: hi.enabled,
-      remoteUiUrl: hi.remoteUiUrl,
-      notifyWebhookUrl: hi.notifyWebhookUrl,
-      timeoutMs: hi.timeoutMs,
-    });
-    return false;
+    try {
+      const result = await waitForHumanIntervention(page, {
+        reason: reasonLabel,
+        logger: options.logger,
+        diagnostics: options.diagnostics,
+        remoteUiEnabled: hi.enabled,
+        remoteUiUrl: hi.remoteUiUrl,
+        notifyWebhookUrl: hi.notifyWebhookUrl,
+        timeoutMs: hi.timeoutMs,
+        ...(resolvedIndicators && resolvedIndicators.length > 0
+          ? { resolvedIndicators }
+          : {}),
+      });
+      return { blocked: false, waitedMs: result.waitedMs };
+    } catch (error) {
+      if (error instanceof HumanInterventionRequiredError) {
+        options.logger.warn(
+          "CLAIM_CAPTCHA_BLOCKED",
+          `Challenge timed out during ${contextLabel} for ${gameTitle}`,
+          {
+            game_title: gameTitle,
+            url: page.url(),
+            selector_attempted: challenge.selectorText,
+            data: { reason: error.reason, timed_out: true },
+          },
+        );
+        return { blocked: true, waitedMs: hi.timeoutMs, reason: error.reason };
+      }
+      throw error;
+    }
   }
 
   const artifacts = await options.diagnostics.captureBundle(
     page,
     `claim_captcha_${slugify(gameTitle)}`,
   );
+  if (hi?.notifyWebhookUrl) {
+    await sendInterventionWebhook(
+      hi.notifyWebhookUrl,
+      {
+        event: "HUMAN_INTERVENTION_REQUIRED",
+        run_id: options.logger.runId,
+        reason: reasonLabel,
+        url: page.url(),
+        remote_ui_url: hi.remoteUiUrl,
+        timeout_ms: 0,
+        timestamp: new Date().toISOString(),
+      },
+      options.logger,
+    );
+  }
   options.logger.warn(
     "CLAIM_CAPTCHA_BLOCKED",
     `Challenge detected during ${contextLabel} for ${gameTitle}`,
@@ -242,7 +286,7 @@ async function handleChallengeIfPresent(
       artifacts,
     },
   );
-  return true;
+  return { blocked: true, waitedMs: 0, reason: challenge.selectorText };
 }
 
 const EXPLICIT_CART_VIEW_SELECTORS: SelectorChain = [
@@ -275,20 +319,25 @@ async function resolveCheckoutSurface(
   clickedAddToCart: boolean,
 ): Promise<CheckoutSurfaceResolution | "CAPTCHA_BLOCKED" | null> {
   const { checkout } = options.selectors;
-  const deadline = Date.now() + timeoutMs;
+  let deadline = Date.now() + timeoutMs;
   let clickedEula = false;
   let navigatedCart = false;
-  const startedAt = Date.now();
+  let startedAt = Date.now();
 
   while (Date.now() < deadline) {
-    const blocked = await handleChallengeIfPresent(
+    const challengeRes = await handleChallengeIfPresent(
       page,
       options,
       gameTitle,
       "checkout_load",
+      checkout.checkoutIframe,
     );
-    if (blocked) {
+    if (challengeRes.blocked) {
       return "CAPTCHA_BLOCKED";
+    }
+    if (challengeRes.waitedMs > 0) {
+      startedAt += challengeRes.waitedMs;
+      deadline = Math.max(deadline, Date.now() + timeoutMs);
     }
 
     const found = await findCheckoutSurfaceOnce(page, checkout);
@@ -417,7 +466,7 @@ export async function claimSingleOffer(
       offer.title,
       "product_page",
     );
-    if (preBlocked) {
+    if (preBlocked.blocked) {
       return {
         title: offer.title,
         url: offer.url,
@@ -878,8 +927,9 @@ export async function claimSingleOffer(
         options,
         offer.title,
         "order_confirmation",
+        selectors.checkout.orderSuccessIndicators,
       );
-      if (postBlocked) {
+      if (postBlocked.blocked) {
         return {
           title: offer.title,
           url: offer.url,
@@ -890,6 +940,12 @@ export async function claimSingleOffer(
           productDiscountText,
           checkoutTotalText,
         };
+      }
+      if (postBlocked.waitedMs > 0) {
+        confirmDeadline = Math.max(
+          confirmDeadline,
+          Date.now() + confirmTimeoutMs,
+        );
       }
 
       await sleep(350);
@@ -1025,7 +1081,13 @@ export async function claimFreeGames(
 
   logger.event({
     step: "CLAIM_REPORT",
-    status: counts.abortedPriceGuard > 0 || counts.errors > 0 ? "WARN" : "SUCCESS",
+    status:
+      counts.abortedPriceGuard > 0 ||
+      counts.abortedAgeGate > 0 ||
+      counts.captchaBlocked > 0 ||
+      counts.errors > 0
+        ? "WARN"
+        : "SUCCESS",
     message: `Claim completed (dry_run=${dryRun}): ${counts.total} attempted (${counts.claimed} claimed, ${counts.dryRunStopped} dry-run stop, ${counts.alreadyOwned} owned, ${counts.abortedPriceGuard} price-guard abort, ${counts.abortedAgeGate} age-gate abort, ${counts.captchaBlocked} captcha, ${counts.errors} error)`,
     data: {
       report_path: reportPath,

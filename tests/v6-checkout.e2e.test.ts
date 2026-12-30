@@ -13,7 +13,7 @@ import {
   createRunId,
 } from "@rdartus/patchright-kit";
 import { handleAgeGateIfPresent } from "../src/store/ageGate.js";
-import { claimSingleOffer } from "../src/store/checkout.js";
+import { claimFreeGames, claimSingleOffer } from "../src/store/checkout.js";
 import { parseBirthdate } from "../src/store/config.js";
 import { scanFreeGames, type ScannedGameOffer } from "../src/store/scanner.js";
 import {
@@ -160,6 +160,7 @@ describe("v6 E2E: VaultOfferCard isolation, React Aria age gate & safe checkout"
   let survivalistsVisits = 0;
   let lastSurvivalistsReferer: string | undefined;
   const claimedGames = new Set<string>();
+  const webhookPayloads: Array<Record<string, unknown>> = [];
 
   before(async () => {
     server = http.createServer((req, res) => {
@@ -483,6 +484,80 @@ describe("v6 E2E: VaultOfferCard isolation, React Aria age gate & safe checkout"
                   document.getElementById("purchase-app").removeAttribute("inert");
                   document.getElementById("free-done").style.display = "block";
                 });
+              });
+            </script>
+          </body></html>`);
+        return;
+      }
+
+      if (req.method === "POST" && url === "/webhook") {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += String(chunk);
+        });
+        req.on("end", () => {
+          try {
+            webhookPayloads.push(JSON.parse(body) as Record<string, unknown>);
+          } catch {
+            // Ignore malformed payload in fixture
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        return;
+      }
+
+      if (
+        url === "/p/hcaptcha-blocked" ||
+        url === "/p/hcaptcha-transient-resolve" ||
+        url === "/p/hcaptcha-persistent"
+      ) {
+        const mode =
+          url === "/p/hcaptcha-transient-resolve" ? "transient" : "persistent";
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html>
+          <html lang="fr"><body>
+            <main>
+              <h1>Challenge Fixture</h1>
+              <span data-testid="discount-badge">-100%</span>
+              <span data-testid="purchase-price">0,00 €</span>
+              <button id="cta" data-testid="purchase-cta-button">Obtenir</button>
+            </main>
+            <div id="webPurchaseContainer" style="display: none;">
+              <iframe id="cf" width="600" height="400" src="about:blank"></iframe>
+            </div>
+            <div id="challenge-overlay" style="visibility: hidden; opacity: 0; position: fixed; inset: 0; z-index: -1;">
+              <div class="h_captcha_challenge" style="width: 520px; height: 570px; background: #222;">
+                <iframe id="hc-frame" title="Défi hCaptcha" src="about:blank" style="width: 520px; height: 570px;"></iframe>
+              </div>
+            </div>
+            <script>
+              document.getElementById("cta").addEventListener("click", () => {
+                const overlay = document.getElementById("challenge-overlay");
+                const frame = document.getElementById("hc-frame");
+                overlay.style.visibility = "visible";
+                overlay.style.opacity = "1";
+                overlay.style.zIndex = "100000";
+                frame.style.opacity = "1";
+                frame.style.visibility = "visible";
+
+                if ("${mode}" === "transient") {
+                  // Simulate inner iframe briefly hiding during tile load/round switch while wrapper stays visible
+                  setTimeout(() => {
+                    frame.style.opacity = "0";
+                    frame.style.visibility = "hidden";
+                  }, 400);
+                  setTimeout(() => {
+                    frame.style.removeProperty("opacity");
+                    frame.style.removeProperty("visibility");
+                    overlay.style.visibility = "hidden";
+                    overlay.style.opacity = "0";
+                    overlay.style.zIndex = "-1";
+                    const container = document.getElementById("webPurchaseContainer");
+                    container.style.display = "block";
+                    document.getElementById("cf").src = "/checkout-iframe/alien-isolation";
+                  }, 1800);
+                }
               });
             </script>
           </body></html>`);
@@ -1194,6 +1269,209 @@ describe("v6 E2E: VaultOfferCard isolation, React Aria age gate & safe checkout"
       const input = page.locator("#empty-input");
       await humanizer.type(page, input, "hello", { clearFirst: true });
       assert.equal(await input.inputValue(), "hello");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("sends webhook and logs WARN CLAIM_REPORT when hCaptcha blocks with Remote UI disabled", async () => {
+    webhookPayloads.length = 0;
+    const artifactsDir = path.join(tmpRoot, "artifacts-hc-disabled");
+    const runId = createRunId();
+    const logger = new StructuredLogger({
+      runId,
+      artifactsDir,
+      logLevel: "info",
+      stdout: () => undefined,
+    });
+    const diagnostics = new DiagnosticsCollector(artifactsDir, runId, logger);
+    const manager = new StealthBrowserManager({
+      profileDir: path.join(tmpRoot, "profile-hc-disabled"),
+      channel: "chrome",
+      headless: true,
+      gpuMode: "software",
+      useDevShm: false,
+      viewport: { width: 1280, height: 720 },
+    });
+
+    const { page } = await manager.launch();
+    try {
+      const report = await claimFreeGames(page, {
+        offers: [
+          {
+            title: "Challenge Game",
+            url: `${baseUrl}/p/hcaptcha-blocked`,
+            status: "ELIGIBLE_FREE",
+            substatus: "ACTIVE_FREE",
+            reason: "verified_free_100_percent_and_zero_price",
+          },
+        ],
+        birthdate: parseBirthdate("1990-01-01"),
+        dryRun: true,
+        selectors: {
+          scanner: DEFAULT_STORE_SELECTORS.scanner,
+          ageGate: DEFAULT_STORE_SELECTORS.ageGate,
+          checkout: DEFAULT_STORE_SELECTORS.checkout,
+        },
+        logger,
+        diagnostics,
+        humanizer: new Humanizer({ enabled: false }),
+        humanIntervention: {
+          enabled: false,
+          timeoutMs: 0,
+          notifyWebhookUrl: `${baseUrl}/webhook`,
+        },
+      });
+
+      assert.equal(report.counts.captchaBlocked, 1);
+      assert.equal(report.results[0].status, "CAPTCHA_BLOCKED");
+      assert.equal(report.results[0].reason, "challenge_on_checkout");
+
+      const reportJson = JSON.parse(await readFile(report.reportPath, "utf8")) as {
+        counts: { captchaBlocked: number };
+      };
+      assert.equal(reportJson.counts.captchaBlocked, 1);
+
+      assert.ok(webhookPayloads.length >= 1, "Expected webhook alert payload");
+      assert.equal(webhookPayloads[0].event, "HUMAN_INTERVENTION_REQUIRED");
+
+      const eventsRaw = await readFile(logger.eventsFilePath, "utf8");
+      const claimReportLine = eventsRaw
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { step: string; status: string })
+        .find((entry) => entry.step === "CLAIM_REPORT");
+      assert.equal(claimReportLine?.status, "WARN");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("extends checkout deadline across human intervention and survives transient hCaptcha iframe hide", async () => {
+    orderCount = 0;
+    const artifactsDir = path.join(tmpRoot, "artifacts-hc-transient");
+    const runId = createRunId();
+    const logger = new StructuredLogger({
+      runId,
+      artifactsDir,
+      logLevel: "info",
+      stdout: () => undefined,
+    });
+    const diagnostics = new DiagnosticsCollector(artifactsDir, runId, logger);
+    const manager = new StealthBrowserManager({
+      profileDir: path.join(tmpRoot, "profile-hc-transient"),
+      channel: "chrome",
+      headless: true,
+      gpuMode: "software",
+      useDevShm: false,
+      viewport: { width: 1280, height: 720 },
+    });
+
+    const { page } = await manager.launch();
+    try {
+      const result = await claimSingleOffer(
+        page,
+        {
+          title: "Transient Challenge Game",
+          url: `${baseUrl}/p/hcaptcha-transient-resolve`,
+          status: "ELIGIBLE_FREE",
+          substatus: "ACTIVE_FREE",
+          reason: "verified_free_100_percent_and_zero_price",
+        },
+        {
+          birthdate: parseBirthdate("1990-01-01"),
+          dryRun: true,
+          checkoutTimeoutMs: 1_200,
+          selectors: {
+            scanner: DEFAULT_STORE_SELECTORS.scanner,
+            ageGate: DEFAULT_STORE_SELECTORS.ageGate,
+            checkout: DEFAULT_STORE_SELECTORS.checkout,
+          },
+          logger,
+          diagnostics,
+          humanizer: new Humanizer({ enabled: false }),
+          humanIntervention: {
+            enabled: true,
+            timeoutMs: 10_000,
+            remoteUiUrl: "https://relay.example.test",
+          },
+        },
+      );
+
+      assert.equal(result.status, "DRY_RUN_STOP");
+      assert.equal(result.checkoutTotalText, "0,00 €");
+      assert.equal(orderCount, 0);
+
+      const eventsRaw = await readFile(logger.eventsFilePath, "utf8");
+      assert.ok(eventsRaw.includes("HUMAN_INTERVENTION_REQUIRED"));
+      assert.ok(eventsRaw.includes("HUMAN_INTERVENTION_RESOLVED"));
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("writes claim-report.json cleanly with CAPTCHA_BLOCKED when Remote UI intervention times out", async () => {
+    webhookPayloads.length = 0;
+    const artifactsDir = path.join(tmpRoot, "artifacts-hc-timeout");
+    const runId = createRunId();
+    const logger = new StructuredLogger({
+      runId,
+      artifactsDir,
+      logLevel: "info",
+      stdout: () => undefined,
+    });
+    const diagnostics = new DiagnosticsCollector(artifactsDir, runId, logger);
+    const manager = new StealthBrowserManager({
+      profileDir: path.join(tmpRoot, "profile-hc-timeout"),
+      channel: "chrome",
+      headless: true,
+      gpuMode: "software",
+      useDevShm: false,
+      viewport: { width: 1280, height: 720 },
+    });
+
+    const { page } = await manager.launch();
+    try {
+      const report = await claimFreeGames(page, {
+        offers: [
+          {
+            title: "Persistent Challenge Game",
+            url: `${baseUrl}/p/hcaptcha-persistent`,
+            status: "ELIGIBLE_FREE",
+            substatus: "ACTIVE_FREE",
+            reason: "verified_free_100_percent_and_zero_price",
+          },
+        ],
+        birthdate: parseBirthdate("1990-01-01"),
+        dryRun: true,
+        selectors: {
+          scanner: DEFAULT_STORE_SELECTORS.scanner,
+          ageGate: DEFAULT_STORE_SELECTORS.ageGate,
+          checkout: DEFAULT_STORE_SELECTORS.checkout,
+        },
+        logger,
+        diagnostics,
+        humanizer: new Humanizer({ enabled: false }),
+        humanIntervention: {
+          enabled: true,
+          timeoutMs: 600,
+          remoteUiUrl: "https://relay.example.test",
+          notifyWebhookUrl: `${baseUrl}/webhook`,
+        },
+      });
+
+      assert.equal(report.counts.captchaBlocked, 1);
+      assert.equal(report.results[0].status, "CAPTCHA_BLOCKED");
+      assert.equal(report.results[0].reason, "challenge_on_checkout");
+
+      const reportJson = JSON.parse(await readFile(report.reportPath, "utf8")) as {
+        counts: { captchaBlocked: number };
+      };
+      assert.equal(reportJson.counts.captchaBlocked, 1);
+      assert.ok(
+        webhookPayloads.some((p) => p.event === "HUMAN_INTERVENTION_TIMEOUT"),
+        "Expected timeout webhook payload",
+      );
     } finally {
       await manager.close();
     }

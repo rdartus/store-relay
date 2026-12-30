@@ -845,7 +845,7 @@ describe("patchright-kit 1.4.0 Cloudflare detection & reading pacing", () => {
     assert.equal(isCloudflareInterstitialTitle(""), false);
   });
 
-  it("includes Cloudflare Turnstile/challenge DOM selectors by default", () => {
+  it("includes Cloudflare Turnstile/challenge and hCaptcha overlay DOM selectors by default", () => {
     const cssList = DEFAULT_HUMAN_CHALLENGE_SELECTORS.map((s) =>
       "css" in s ? s.css : "",
     );
@@ -853,6 +853,7 @@ describe("patchright-kit 1.4.0 Cloudflare detection & reading pacing", () => {
     assert.ok(cssList.includes("#challenge-stage"));
     assert.ok(cssList.includes(".cf-turnstile"));
     assert.ok(cssList.includes("input[name='cf-turnstile-response']"));
+    assert.ok(cssList.includes(".h_captcha_challenge"));
   });
 
   it("no-ops simulateReading when Humanizer is disabled", async () => {
