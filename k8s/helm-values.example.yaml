@@ -1,0 +1,110 @@
+---
+# Values for bjw-s app-template (aligned with home-ops/kubernetes/apps/gpu/automate-wx)
+defaultPodOptions:
+  automountServiceAccountToken: false
+  securityContext:
+    supplementalGroups:
+      - 44   # video
+      - 109  # render (adjust per node)
+      - 104
+
+controllers:
+  main:
+    enabled: true
+    type: cronjob
+    cronjob:
+      concurrencyPolicy: Replace
+      timeZone: "Europe/Paris"
+      schedule: "0 18 * * 4"
+      startingDeadlineSeconds: 300
+      successfulJobsHistory: 2
+      failedJobsHistory: 2
+      backoffLimit: 2
+
+    containers:
+      main:
+        image:
+          repository: ghcr.io/rdartus/store-relay
+          tag: latest
+          pullPolicy: IfNotPresent
+
+        env:
+          TZ: Europe/Paris
+          PLAYWRIGHT_HEADFUL: "1"
+          BROWSER_GPU_MODE: hardware
+          USE_DEV_SHM: "true"
+          HUMANIZE: "true"
+          DRY_RUN: "true"
+          # Keep false in production; enable temporarily for one-off GPU audits.
+          RUN_SANNYSOFT_CHECK: "false"
+          TRACE_ENABLED: "false"
+          KEEPALIVE_ON_START: "true"
+          ODYSSEUS_ENABLED: "true"
+          PLANET_ENABLED: "true"
+          GOAT_ENABLED: "true"
+          PROFILE_DIR: /app/profile
+          ARTIFACTS_DIR: /app/artifacts
+          ARTIFACTS_RETENTION_RUNS: "20"
+          SESSION_COOKIES_FILE: /app/secrets/cookies.json
+          LOG_LEVEL: info
+          STARTUP_JITTER_MAX: 45m
+          ODYSSEUS_STORE_URL:
+            valueFrom:
+              secretKeyRef:
+                name: store-relay-secret
+                key: odysseus-store-url
+          ODYSSEUS_LOGIN:
+            valueFrom:
+              secretKeyRef:
+                name: store-relay-secret
+                key: odysseus-login
+          ODYSSEUS_PASSWORD:
+            valueFrom:
+              secretKeyRef:
+                name: store-relay-secret
+                key: odysseus-password
+
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            memory: 4Gi
+
+persistence:
+  gpu:
+    enabled: true
+    type: hostPath
+    hostPath: /dev/dri/renderD128
+    globalMounts:
+      - path: /dev/dri/renderD128
+  shm:
+    enabled: true
+    type: emptyDir
+    medium: Memory
+    sizeLimit: 2Gi
+    globalMounts:
+      - path: /dev/shm
+  profile:
+    enabled: true
+    existingClaim: store-relay-profile
+    globalMounts:
+      - path: /app/profile
+  artifacts:
+    enabled: true
+    existingClaim: store-relay-artifacts
+    globalMounts:
+      - path: /app/artifacts
+  secrets:
+    enabled: true
+    existingClaim: store-relay-secrets
+    globalMounts:
+      - path: /app/secrets
+  config:
+    enabled: true
+    type: configMap
+    name: store-relay-config
+    globalMounts:
+      - path: /config/store.json
+        subPath: store.json
+        readOnly: true

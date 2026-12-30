@@ -1,0 +1,176 @@
+export {
+  SecretValue,
+  loadCoreRuntimeConfig,
+  loadJsonConfig,
+  parseAngleBackend,
+  parseBooleanEnv,
+  parseDurationMs,
+  parseGpuMode,
+  parseLogLevel,
+  parsePositiveIntEnv,
+  type AngleBackend,
+  type ConcreteAngleBackend,
+  type CoreRuntimeConfig,
+  type GpuMode,
+  type LogLevel,
+} from "./config.js";
+
+export {
+  PCI_VENDOR_AMD,
+  PCI_VENDOR_INTEL,
+  hasAccessibleRenderNode,
+  resolveAngleBackend,
+  type AngleBackendSource,
+  type ResolveAngleBackendOptions,
+  type ResolvedAngleBackend,
+} from "./gpu.js";
+
+export {
+  DEFAULT_VIEWPORT,
+  StealthBrowserManager,
+  buildChromiumArgs,
+  cleanStaleChromiumLocks,
+  computeViewport,
+  createStealthContext,
+  type BrowserContextOptions,
+  type ViewportSize,
+  type ViewportVariance,
+} from "./browser.js";
+
+export {
+  SelectorNotFoundError,
+  ensureConditionOrReload,
+  findFirstVisible,
+  formatSelector,
+  formatSelectorChain,
+  isAnyVisible,
+  resolveSelector,
+  waitForDomStable,
+  type AriaRole,
+  type EnsureConditionOptions,
+  type FindSelectorOptions,
+  type MatchedSelector,
+  type SelectorChain,
+  type SelectorRoot,
+  type SelectorSpec,
+  type SelectorSurface,
+  type WaitForDomStableOptions,
+} from "./nav.js";
+
+export {
+  Humanizer,
+  clamp,
+  computeFittsSteps,
+  computeSafeTargetPoint,
+  gaussianRandom,
+  generateBezierPoints,
+  minimumJerk,
+  type BezierOptions,
+  type BoundingBox,
+  type HumanizerOptions,
+  type Point,
+} from "./human.js";
+
+export {
+  decodeBase32,
+  generateFreshTotp,
+  generateTotp,
+  generateTotpFromBuffer,
+  type FreshTotpOptions,
+  type FreshTotpResult,
+  type TotpAlgorithm,
+  type TotpCodeResult,
+  type TotpOptions,
+} from "./auth/totp.js";
+
+export {
+  handleMfaIfPresent,
+  type MfaOptions,
+  type MfaResult,
+  type MfaSelectors,
+} from "./auth/mfa.js";
+
+export {
+  performSimpleLogin,
+  type AuthSelectors,
+  type HumanInterventionLoginConfig,
+  type LoginResult,
+  type SimpleLoginOptions,
+} from "./auth/login.js";
+
+export {
+  DEFAULT_NOISE_COOKIE_DOMAINS,
+  clearDirectoryContents,
+  cookieMatchesAnyDomain,
+  cookieMatchesDomain,
+  encodeCookiesToBase64,
+  formatCookieInspectionReport,
+  formatStoreCookieHealthReport,
+  getCookieKey,
+  inspectCookiesData,
+  loadCookiesFromBase64,
+  loadCookiesFromFile,
+  loadSessionCookies,
+  mergeCookieDataIntoFile,
+  mergeCookies,
+  normalizeCookieDomain,
+  normalizeCookieInput,
+  normalizeSameSite,
+  pruneCookiesFile,
+  saveCookiesToFile,
+  summarizeCookiesByStore,
+  type CookieInspectionEntry,
+  type CookieInspectionSummary,
+  type CookieJarFile,
+  type LoadCookiesResult,
+  type MergeCookiesOptions,
+  type MergeCookiesResult,
+  type NormalizeCookieOptions,
+  type NormalizeCookieResult,
+  type NormalizedCookie,
+  type SaveCookiesOptions,
+  type SaveCookiesResult,
+  type StoreCookieHealth,
+  type StoreCookieHealthStatus,
+  type StoreCookieMetadata,
+} from "./auth/session.js";
+
+export {
+  DEFAULT_HUMAN_CHALLENGE_SELECTORS,
+  HumanInterventionRequiredError,
+  detectHumanIntervention,
+  sendInterventionWebhook,
+  waitForHumanIntervention,
+  type HumanInterventionResult,
+  type InterventionWebhookPayload,
+  type WaitForHumanInterventionOptions,
+} from "./observability/humanIntervention.js";
+
+export {
+  StructuredLogger,
+  createRunId,
+  type ArtifactRefs,
+  type LogStatus,
+  type LoggerOptions,
+  type StructuredLogEvent,
+} from "./observability/logger.js";
+
+export { attachPageEvents } from "./observability/pageEvents.js";
+
+export {
+  DiagnosticsCollector,
+  cleanDomHtml,
+  pruneOldRuns,
+  type CaptureBundleOptions,
+} from "./observability/diagnostics.js";
+
+export {
+  INVALID_WEBGL_PATTERNS,
+  SOFTWARE_RENDERER_PATTERNS,
+  evaluateSannysoftResults,
+  runSannysoftCheck,
+  type DirectWebglInfo,
+  type RunSannysoftOptions,
+  type SannysoftEntry,
+  type SannysoftReport,
+} from "./observability/sannysoft.js";

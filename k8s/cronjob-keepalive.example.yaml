@@ -1,0 +1,112 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: store-relay-keepalive
+spec:
+  schedule: "0 11 */3 * *"
+  timeZone: "Europe/Paris"
+  concurrencyPolicy: Replace
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            supplementalGroups:
+              - 44   # video
+              - 109  # render (adjust per node)
+              - 104
+          containers:
+            - name: store-relay-keepalive
+              image: ghcr.io/rdartus/store-relay:latest
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: TZ
+                  value: "Europe/Paris"
+                - name: APP_ENTRY
+                  value: "dist/session-keepalive.js"
+                - name: PLAYWRIGHT_HEADFUL
+                  value: "1"
+                - name: BROWSER_GPU_MODE
+                  value: "hardware"
+                - name: USE_DEV_SHM
+                  value: "true"
+                - name: HUMANIZE
+                  value: "true"
+                - name: RUN_SANNYSOFT_CHECK
+                  value: "false"
+                - name: TRACE_ENABLED
+                  value: "false"
+                - name: PROFILE_DIR
+                  value: "/app/profile"
+                - name: ARTIFACTS_DIR
+                  value: "/app/artifacts"
+                - name: SESSION_COOKIES_FILE
+                  value: "/app/secrets/cookies.json"
+                - name: KEEPALIVE_STORES
+                  value: "auto"
+                - name: KEEPALIVE_EXPIRY_WARN_DAYS
+                  value: "7"
+                - name: KEEPALIVE_FAIL_ON_EXPIRED
+                  value: "true"
+                - name: ODYSSEUS_ENABLED
+                  value: "true"
+                - name: PLANET_ENABLED
+                  value: "true"
+                - name: GOAT_ENABLED
+                  value: "true"
+                - name: STARTUP_JITTER_MAX
+                  value: "30m"
+                - name: LOG_LEVEL
+                  value: "info"
+                - name: ODYSSEUS_STORE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: store-relay-secret
+                      key: odysseus-store-url
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                limits:
+                  memory: 4Gi
+              volumeMounts:
+                - name: gpu
+                  mountPath: /dev/dri/renderD128
+                - name: dshm
+                  mountPath: /dev/shm
+                - name: profile
+                  mountPath: /app/profile
+                - name: artifacts
+                  mountPath: /app/artifacts
+                - name: secrets
+                  mountPath: /app/secrets
+                - name: config
+                  mountPath: /config/store.json
+                  subPath: store.json
+                  readOnly: true
+          volumes:
+            - name: gpu
+              hostPath:
+                path: /dev/dri/renderD128
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 2Gi
+            - name: profile
+              persistentVolumeClaim:
+                claimName: store-relay-profile
+            - name: artifacts
+              persistentVolumeClaim:
+                claimName: store-relay-artifacts
+            - name: secrets
+              persistentVolumeClaim:
+                claimName: store-relay-secrets
+            - name: config
+              configMap:
+                name: store-relay-config

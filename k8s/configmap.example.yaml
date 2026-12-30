@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: store-relay-config
+data:
+  store.json: |
+    {
+      "loginUrl": "https://odysseus.example.com/login",
+      "selectors": {
+        "auth": {
+          "loggedInIndicators": [
+            { "role": "button", "name": "log\\s*out|déconnexion|sign\\s*out" },
+            { "text": "Log out", "exact": true }
+          ],
+          "usernameInput": [
+            { "css": "input[type='email']" },
+            { "css": "#Username" }
+          ],
+          "passwordInput": [
+            { "css": "input[type='password']" },
+            { "css": "#Password" }
+          ],
+          "submitButton": [
+            { "css": "button[type='submit']" }
+          ]
+        }
+      },
+      "stores": {
+        "odysseus": {
+          "enabled": true,
+          "cookieDomains": ["odysseus.example.com"]
+        },
+        "planet": {
+          "enabled": true,
+          "url": "https://planet.example.com/claims/home",
+          "cookieDomains": ["planet.example.com"]
+        },
+        "goat": {
+          "enabled": true,
+          "url": "https://goat.example.com/",
+          "keepAliveUrl": "https://goat.example.com/account",
+          "redeemUrl": "https://goat.example.com/redeem",
+          "cookieDomains": ["goat.example.com"]
+        }
+      }
+    }

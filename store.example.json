@@ -1,0 +1,122 @@
+{
+  "loginUrl": "https://odysseus.example.com/login",
+  "selectors": {
+    "auth": {
+      "loggedInIndicators": [
+        { "role": "button", "name": "log\\s*out|déconnexion|sign\\s*out" },
+        { "text": "Log out", "exact": true }
+      ],
+      "loginTrigger": [
+        { "role": "button", "name": "log\\s*in|sign\\s*in|connexion" }
+      ],
+      "usernameInput": [
+        { "css": "input[type='email']" },
+        { "css": "#Username" },
+        { "css": "input[name='username']" }
+      ],
+      "passwordInput": [
+        { "css": "input[type='password']" },
+        { "css": "#Password" }
+      ],
+      "submitButton": [
+        { "css": "button[type='submit']" },
+        { "css": "button[value='login']" }
+      ]
+    },
+    "scanner": {
+      "freeGamesSection": [
+        { "css": "section[aria-label*='free' i]" },
+        { "css": "[data-testid='free-games-section']" },
+        { "css": "main" }
+      ],
+      "offerCard": [
+        { "css": "[data-testid='free-offer-card'] a[href*='/p/']" },
+        { "css": "a[href*='/p/']:has(time[datetime])" }
+      ]
+    },
+    "ageGate": {
+      "gateIndicators": [
+        { "css": "[data-testid='content-gate']" }
+      ],
+      "dayField": [
+        { "role": "combobox", "name": "^(day|jour)$" }
+      ],
+      "monthField": [
+        { "role": "combobox", "name": "^(month|mois)$" }
+      ],
+      "yearField": [
+        { "role": "combobox", "name": "^(year|ann[eé]e)$" }
+      ],
+      "continueButton": [
+        { "role": "button", "name": "^(continue|continuer)$" }
+      ]
+    },
+    "checkout": {
+      "purchaseCtaButton": [
+        { "css": "[data-testid='purchase-cta-button']" }
+      ],
+      "checkoutIframe": [
+        { "css": "iframe[src*='checkout' i]" },
+        { "css": "[role='dialog'] iframe[title='Paiement' i]" }
+      ],
+      "checkoutTotalPrice": [
+        { "css": "[data-testid='order-summary-total']" }
+      ],
+      "placeOrderButton": [
+        { "css": "[data-testid='place-order-button']" },
+        { "role": "button", "name": "^(passer\\s+la\\s+commande|place\\s+order|ajouter\\s+[àa]\\s+la\\s+biblioth[eè]que|add\\s+to\\s+library)$" }
+      ]
+    }
+  },
+  "stores": {
+    "odysseus": {
+      "enabled": true,
+      "url": "https://odysseus.example.com/",
+      "freeGamesUrl": "/free-games",
+      "keepAliveUrl": "https://odysseus.example.com/",
+      "cookieDomains": [
+        "odysseus.example.com"
+      ],
+      "authSelectorsVerified": true
+    },
+    "planet": {
+      "enabled": true,
+      "url": "https://planet.example.com/claims/home",
+      "keepAliveUrl": "https://planet.example.com/claims/home",
+      "cookieDomains": [
+        "planet.example.com"
+      ],
+      "scanner": {
+        "streamingExcludeSelector": "",
+        "platformPatterns": {
+          "goat": {
+            "slugRegex": "(?:^|/|-)(?:goat)(?:$|/|-|\\?)",
+            "textRegex": "\\bgoat\\b"
+          },
+          "odysseus": {
+            "slugRegex": "(?:^|/|-)(?:odysseus)(?:$|/|-|\\?)",
+            "textRegex": "\\bodysseus\\b"
+          },
+          "planet": {
+            "slugRegex": "(?:^|/|-)(?:planet)(?:$|/|-|\\?)",
+            "textRegex": "\\bplanet\\b"
+          },
+          "other": {
+            "slugRegex": "(?:^|/|-)(?:other)(?:$|/|-|\\?)"
+          }
+        }
+      },
+      "authSelectorsVerified": true
+    },
+    "goat": {
+      "enabled": true,
+      "url": "https://goat.example.com/",
+      "keepAliveUrl": "https://goat.example.com/account",
+      "redeemUrl": "https://goat.example.com/redeem",
+      "cookieDomains": [
+        "goat.example.com"
+      ],
+      "authSelectorsVerified": true
+    }
+  }
+}

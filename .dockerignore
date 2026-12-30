@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.github
+.vscode
+.devcontainer
+user_data
+profile
+artifacts
+secrets
+cookies.json
+*.cookies.json
+.env
+store.json
+*.log
+tests

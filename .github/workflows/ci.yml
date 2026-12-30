@@ -1,0 +1,226 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+      - "patchright-kit-v*"
+    paths:
+      - "packages/patchright-kit/**"
+      - "src/**"
+      - "tests/**"
+      - "package*.json"
+      - "tsconfig.json"
+      - "Dockerfile"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "packages/patchright-kit/**"
+      - "src/**"
+      - "tests/**"
+      - "package*.json"
+      - "tsconfig.json"
+      - "Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Google Chrome for E2E tests
+        run: npx patchright install chrome --with-deps
+
+      - name: Build workspace and app
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit and E2E tests
+        run: npm test
+
+  publish-kit:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/patchright-kit-v')))
+    concurrency:
+      group: publish-kit-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@rdartus"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build @rdartus/patchright-kit
+        run: npm run build:kit
+
+      - name: Publish @rdartus/patchright-kit if version not yet published
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PKG_NAME="$(node -p "require('./packages/patchright-kit/package.json').name")"
+          PKG_VERSION="$(node -p "require('./packages/patchright-kit/package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VERSION} is already published — skipping"
+          else
+            npm publish -w @rdartus/patchright-kit
+          fi
+
+  publish-runtime:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/patchright-kit-v')))
+    concurrency:
+      group: publish-runtime-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Read runtime SemVer metadata
+        id: ver
+        run: |
+          VERSION="$(node -p "require('./packages/patchright-kit/package.json').version")"
+          MAJOR="${VERSION%%.*}"
+          REST="${VERSION#*.}"
+          MINOR="${REST%%.*}"
+          PATCHRIGHT_VERSION="$(node -p "require('./packages/patchright-kit/package.json').devDependencies.patchright")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "major_minor=${MAJOR}.${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "enable_major=$([ "${MAJOR}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "patchright_version=${PATCHRIGHT_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/rdartus/patchright-gpu-runtime
+          labels: |
+            org.opencontainers.image.title=patchright-gpu-runtime
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
+            org.opencontainers.image.description=Shared Patchright Google Chrome + Xvfb + optional noVNC + Intel iGPU VA-API runtime
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}
+            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
+            type=raw,value=patchright-${{ steps.ver.outputs.patchright_version }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/patchright-kit-v') }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push shared runtime image
+        uses: docker/build-push-action@v7
+        with:
+          context: packages/patchright-kit/runtime
+          file: packages/patchright-kit/runtime/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            PATCHRIGHT_VERSION=${{ steps.ver.outputs.patchright_version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,mode=max,scope=runtime
+
+  docker:
+    needs: [verify, publish-runtime]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    concurrency:
+      group: publish-store-relay-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Read app SemVer metadata
+        id: ver
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          MAJOR="${VERSION%%.*}"
+          REST="${VERSION#*.}"
+          MINOR="${REST%%.*}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "major_minor=${MAJOR}.${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "enable_major=$([ "${MAJOR}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/rdartus/store-relay
+          labels: |
+            org.opencontainers.image.title=store-relay
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
+            org.opencontainers.image.description=Resilient store automation with Patchright, iGPU, and Agent-Ready observability
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}
+            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push store-relay image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            RUNTIME_IMAGE=ghcr.io/rdartus/patchright-gpu-runtime:${{ needs.publish-runtime.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=store-relay
+          cache-to: type=gha,mode=max,scope=store-relay

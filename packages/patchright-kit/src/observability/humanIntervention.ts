@@ -1,0 +1,244 @@
+import type { Page } from "patchright";
+import { isAnyVisible, type SelectorChain } from "../nav.js";
+import type { DiagnosticsCollector } from "./diagnostics.js";
+import type { StructuredLogger } from "./logger.js";
+
+export const DEFAULT_HUMAN_CHALLENGE_SELECTORS: SelectorChain = [
+  { css: "iframe[src*='hcaptcha']" },
+  { css: "iframe[title*='hCaptcha' i]" },
+  { css: "iframe[src*='recaptcha']" },
+  { css: "iframe[title*='reCAPTCHA' i]" },
+  { css: "iframe[src*='challenges.cloudflare.com']" },
+  { css: "iframe[src*='arkoselabs']" },
+];
+
+export class HumanInterventionRequiredError extends Error {
+  readonly reason: string;
+  readonly remoteUiUrl?: string;
+
+  constructor(message: string, reason: string, remoteUiUrl?: string) {
+    super(message);
+    this.name = "HumanInterventionRequiredError";
+    this.reason = reason;
+    this.remoteUiUrl = remoteUiUrl;
+  }
+}
+
+export interface InterventionWebhookPayload {
+  event: "HUMAN_INTERVENTION_REQUIRED" | "HUMAN_INTERVENTION_TIMEOUT";
+  run_id: string;
+  reason: string;
+  url: string;
+  remote_ui_url?: string;
+  timeout_ms: number;
+  timestamp: string;
+}
+
+export interface WaitForHumanInterventionOptions {
+  reason: string;
+  logger: StructuredLogger;
+  diagnostics?: DiagnosticsCollector;
+  remoteUiEnabled: boolean;
+  remoteUiUrl?: string;
+  notifyWebhookUrl?: string;
+  timeoutMs: number;
+  challengeSelectors?: SelectorChain;
+  resolvedIndicators?: SelectorChain;
+  pollIntervalMs?: number;
+}
+
+export interface HumanInterventionResult {
+  resolved: boolean;
+  waitedMs: number;
+}
+
+export async function detectHumanIntervention(
+  page: Page,
+  selectors: SelectorChain = DEFAULT_HUMAN_CHALLENGE_SELECTORS,
+  timeoutMs = 500,
+): Promise<{ needed: boolean; selectorText?: string }> {
+  const check = await isAnyVisible(page, selectors, timeoutMs);
+  return { needed: check.visible, selectorText: check.selectorText };
+}
+
+export async function sendInterventionWebhook(
+  webhookUrl: string,
+  payload: InterventionWebhookPayload,
+  logger: StructuredLogger,
+): Promise<void> {
+  try {
+    const response = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    if (!response.ok) {
+      logger.warn(
+        "INTERVENTION_WEBHOOK",
+        `Webhook returned HTTP ${response.status}`,
+        { data: { status: response.status } },
+      );
+    }
+  } catch (error) {
+    logger.warn("INTERVENTION_WEBHOOK", "Failed to send intervention webhook", {
+      data: { error: error instanceof Error ? error.message : String(error) },
+    });
+  }
+}
+
+/**
+ * Handles manual verification / CAPTCHA screens strictly via human-in-the-loop.
+ * - If Remote UI is disabled or timeoutMs <= 0: captures diagnostics and fails fast.
+ * - If Remote UI is enabled: exposes status + optional webhook and waits until
+ *   the user completes verification directly in the streamed browser UI.
+ */
+export async function waitForHumanIntervention(
+  page: Page,
+  options: WaitForHumanInterventionOptions,
+): Promise<HumanInterventionResult> {
+  const {
+    reason,
+    logger,
+    diagnostics,
+    remoteUiEnabled,
+    remoteUiUrl,
+    notifyWebhookUrl,
+    timeoutMs,
+    challengeSelectors = DEFAULT_HUMAN_CHALLENGE_SELECTORS,
+    resolvedIndicators = [],
+    pollIntervalMs = 1_500,
+  } = options;
+
+  if (!remoteUiEnabled || timeoutMs <= 0) {
+    const artifacts = diagnostics
+      ? await diagnostics.captureBundle(page, "human_intervention_required")
+      : undefined;
+
+    if (notifyWebhookUrl) {
+      await sendInterventionWebhook(
+        notifyWebhookUrl,
+        {
+          event: "HUMAN_INTERVENTION_REQUIRED",
+          run_id: logger.runId,
+          reason,
+          url: page.url(),
+          remote_ui_url: remoteUiUrl,
+          timeout_ms: timeoutMs,
+          timestamp: new Date().toISOString(),
+        },
+        logger,
+      );
+    }
+
+    const msg = `Human intervention required (${reason}); failing fast because Remote UI is disabled`;
+    logger.error("HUMAN_INTERVENTION_REQUIRED", msg, {
+      url: page.url(),
+      error_type: "HumanInterventionRequiredError",
+      ...(artifacts ? { artifacts } : {}),
+    });
+
+    throw new HumanInterventionRequiredError(msg, reason, remoteUiUrl);
+  }
+
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+
+  logger.warn(
+    "HUMAN_INTERVENTION_REQUIRED",
+    `Human verification required (${reason}). Open Remote UI to complete it: ${remoteUiUrl ?? "(configured port)"}`,
+    {
+      url: page.url(),
+      data: {
+        reason,
+        remote_ui_url: remoteUiUrl,
+        timeout_ms: timeoutMs,
+      },
+    },
+  );
+
+  if (notifyWebhookUrl) {
+    await sendInterventionWebhook(
+      notifyWebhookUrl,
+      {
+        event: "HUMAN_INTERVENTION_REQUIRED",
+        run_id: logger.runId,
+        reason,
+        url: page.url(),
+        remote_ui_url: remoteUiUrl,
+        timeout_ms: timeoutMs,
+        timestamp: new Date().toISOString(),
+      },
+      logger,
+    );
+  }
+
+  while (Date.now() < deadline) {
+    if (resolvedIndicators.length > 0) {
+      const resolvedCheck = await isAnyVisible(page, resolvedIndicators, 300);
+      if (resolvedCheck.visible) {
+        const waitedMs = Date.now() - startedAt;
+        logger.event({
+          step: "HUMAN_INTERVENTION_RESOLVED",
+          status: "SUCCESS",
+          url: page.url(),
+          message: `Human intervention resolved (${resolvedCheck.selectorText}) after ${waitedMs}ms`,
+          data: { waited_ms: waitedMs },
+        });
+        return { resolved: true, waitedMs };
+      }
+    }
+
+    const challengeCheck = await detectHumanIntervention(
+      page,
+      challengeSelectors,
+      300,
+    );
+    if (!challengeCheck.needed) {
+      const waitedMs = Date.now() - startedAt;
+      logger.event({
+        step: "HUMAN_INTERVENTION_RESOLVED",
+        status: "SUCCESS",
+        url: page.url(),
+        message: `Human intervention prompt cleared after ${waitedMs}ms`,
+        data: { waited_ms: waitedMs },
+      });
+      return { resolved: true, waitedMs };
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining > 0) {
+      await page.waitForTimeout(Math.min(pollIntervalMs, remaining));
+    }
+  }
+
+  const artifacts = diagnostics
+    ? await diagnostics.captureBundle(page, "human_intervention_timeout")
+    : undefined;
+
+  if (notifyWebhookUrl) {
+    await sendInterventionWebhook(
+      notifyWebhookUrl,
+      {
+        event: "HUMAN_INTERVENTION_TIMEOUT",
+        run_id: logger.runId,
+        reason,
+        url: page.url(),
+        remote_ui_url: remoteUiUrl,
+        timeout_ms: timeoutMs,
+        timestamp: new Date().toISOString(),
+      },
+      logger,
+    );
+  }
+
+  const timeoutMsg = `Timed out waiting ${timeoutMs}ms for human intervention (${reason})`;
+  logger.error("HUMAN_INTERVENTION_TIMEOUT", timeoutMsg, {
+    url: page.url(),
+    error_type: "HumanInterventionRequiredError",
+    ...(artifacts ? { artifacts } : {}),
+  });
+
+  throw new HumanInterventionRequiredError(timeoutMsg, reason, remoteUiUrl);
+}

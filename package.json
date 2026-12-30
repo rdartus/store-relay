@@ -1,0 +1,48 @@
+{
+  "name": "store-relay",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "description": "Resilient Patchright-based store automation with Agent-Ready observability, humanizer stealth, and Kubernetes iGPU deployment",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build:kit": "npm -w @rdartus/patchright-kit run build",
+    "build": "npm run build:kit && tsc -p tsconfig.json",
+    "typecheck": "npm -w @rdartus/patchright-kit run typecheck && tsc -p tsconfig.json --noEmit",
+    "start": "tsx src/index.ts",
+    "start:dist": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "tsx --test tests/**/*.test.ts",
+    "session:check": "tsx src/session-check.ts",
+    "session:init": "tsx src/session-init.ts",
+    "session:init:odysseus": "SESSION_TARGET=odysseus tsx src/session-init.ts",
+    "session:init:planet": "SESSION_TARGET=planet SESSION_ISOLATED=1 tsx src/session-init.ts",
+    "session:init:goat": "SESSION_TARGET=goat SESSION_ISOLATED=1 tsx src/session-init.ts",
+    "session:keepalive": "tsx src/session-keepalive.ts",
+    "planet:run": "tsx src/planet-run.ts",
+    "docker:build:runtime": "docker buildx bake runtime-local",
+    "docker:build": "docker buildx bake runtime-local && docker buildx bake local",
+    "docker:run": "docker compose run --rm --service-ports store-relay",
+    "docker:session:init": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_RESET_PROFILE=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
+    "docker:session:init:odysseus": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_TARGET=odysseus -e SESSION_RESET_PROFILE=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
+    "docker:session:init:planet": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_TARGET=planet -e SESSION_ISOLATED=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
+    "docker:session:init:goat": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_TARGET=goat -e SESSION_ISOLATED=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
+    "docker:session:keepalive": "docker compose run --rm -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-keepalive.js store-relay",
+    "docker:planet:run": "docker compose run --rm --service-ports -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/planet-run.js store-relay"
+  },
+  "dependencies": {
+    "@rdartus/patchright-kit": "^1.2.0",
+    "dotenv": "^17.2.0",
+    "patchright": "1.61.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

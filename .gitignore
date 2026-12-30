@@ -1,0 +1,13 @@
+node_modules/
+dist/
+user_data/
+profile/
+artifacts/
+secrets/
+cookies.json
+*.cookies.json
+.env
+store.json
+*.log
+test-results/
+playwright-report/

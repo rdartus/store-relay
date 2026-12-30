@@ -1,0 +1,123 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: store-relay
+spec:
+  schedule: "0 18 * * 4"
+  timeZone: "Europe/Paris"
+  concurrencyPolicy: Replace
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            supplementalGroups:
+              - 44   # video
+              - 109  # render (adjust per node)
+              - 104
+          containers:
+            - name: store-relay
+              image: ghcr.io/rdartus/store-relay:latest
+              imagePullPolicy: IfNotPresent
+              # Fallback only if your GPU driver requires privileged access:
+              # securityContext:
+              #   privileged: true
+              env:
+                - name: TZ
+                  value: "Europe/Paris"
+                - name: PLAYWRIGHT_HEADFUL
+                  value: "1"
+                - name: BROWSER_GPU_MODE
+                  value: "hardware"
+                - name: USE_DEV_SHM
+                  value: "true"
+                - name: HUMANIZE
+                  value: "true"
+                - name: DRY_RUN
+                  value: "true"
+                - name: RUN_SANNYSOFT_CHECK
+                  value: "false"
+                - name: TRACE_ENABLED
+                  value: "false"
+                - name: KEEPALIVE_ON_START
+                  value: "true"
+                - name: ODYSSEUS_ENABLED
+                  value: "true"
+                - name: PLANET_ENABLED
+                  value: "true"
+                - name: GOAT_ENABLED
+                  value: "true"
+                - name: PROFILE_DIR
+                  value: "/app/profile"
+                - name: ARTIFACTS_DIR
+                  value: "/app/artifacts"
+                - name: ARTIFACTS_RETENTION_RUNS
+                  value: "20"
+                - name: SESSION_COOKIES_FILE
+                  value: "/app/secrets/cookies.json"
+                - name: LOG_LEVEL
+                  value: "info"
+                - name: STARTUP_JITTER_MAX
+                  value: "45m"
+                - name: ODYSSEUS_STORE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: store-relay-secret
+                      key: odysseus-store-url
+                - name: ODYSSEUS_LOGIN
+                  valueFrom:
+                    secretKeyRef:
+                      name: store-relay-secret
+                      key: odysseus-login
+                - name: ODYSSEUS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: store-relay-secret
+                      key: odysseus-password
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                limits:
+                  memory: 4Gi
+              volumeMounts:
+                - name: gpu
+                  mountPath: /dev/dri/renderD128
+                - name: dshm
+                  mountPath: /dev/shm
+                - name: profile
+                  mountPath: /app/profile
+                - name: artifacts
+                  mountPath: /app/artifacts
+                - name: secrets
+                  mountPath: /app/secrets
+                - name: config
+                  mountPath: /config/store.json
+                  subPath: store.json
+                  readOnly: true
+          volumes:
+            - name: gpu
+              hostPath:
+                path: /dev/dri/renderD128
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 2Gi
+            - name: profile
+              persistentVolumeClaim:
+                claimName: store-relay-profile
+            - name: artifacts
+              persistentVolumeClaim:
+                claimName: store-relay-artifacts
+            - name: secrets
+              persistentVolumeClaim:
+                claimName: store-relay-secrets
+            - name: config
+              configMap:
+                name: store-relay-config

@@ -1,0 +1,16 @@
+# Expose Remote UI (noVNC) inside the cluster ONLY.
+# NEVER expose this Service directly to the public Internet:
+# route it through Tailscale / WireGuard or an Ingress protected by SSO (Authelia/Authentik).
+apiVersion: v1
+kind: Service
+metadata:
+  name: store-relay-remote-ui
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: store-relay
+  ports:
+    - name: novnc
+      port: 6080
+      targetPort: 6080
+      protocol: TCP

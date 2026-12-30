@@ -1,0 +1,13 @@
+# Optional override for Linux hosts with an Intel iGPU (/dev/dri/renderD128)
+# Usage: docker compose -f compose.yaml -f compose.gpu.yaml run --rm store-relay
+services:
+  store-relay:
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "44"   # video
+      - "109"  # render (adjust per host)
+      - "104"
+    environment:
+      BROWSER_GPU_MODE: hardware
+      BROWSER_ANGLE_BACKEND: "${BROWSER_ANGLE_BACKEND:-auto}"

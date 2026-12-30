@@ -1,0 +1,41 @@
+{
+  "name": "@rdartus/patchright-kit",
+  "version": "1.2.0",
+  "type": "module",
+  "description": "Shared Patchright stealth browser, humanizer, auth/2FA/session, and Agent-Ready observability kit",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rdartus/store-relay.git",
+    "directory": "packages/patchright-kit"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "patchright": "^1.61.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "patchright": "1.61.1",
+    "typescript": "^5.9.0"
+  }
+}
