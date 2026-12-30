@@ -179,6 +179,21 @@ export async function findFirstVisible(
   }
 }
 
+export function resolveSiteUrl(baseUrl: string, relativePath: string): string {
+  const trimmedPath = relativePath.trim();
+  if (/^https?:\/\//i.test(trimmedPath)) {
+    return new URL(trimmedPath).href;
+  }
+  const normalizedBase = baseUrl.trim();
+  if (trimmedPath.startsWith("/")) {
+    return new URL(trimmedPath, normalizedBase).href;
+  }
+  const baseWithSlash = normalizedBase.endsWith("/")
+    ? normalizedBase
+    : `${normalizedBase}/`;
+  return new URL(trimmedPath, baseWithSlash).href;
+}
+
 export async function isAnyVisible(
   surface: SelectorSurface,
   chain: SelectorChain,

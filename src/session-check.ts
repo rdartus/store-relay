@@ -1,34 +1,23 @@
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import dotenv from "dotenv";
 import {
   DEFAULT_NOISE_COOKIE_DOMAINS,
   encodeCookiesToBase64,
   formatCookieInspectionReport,
   formatStoreCookieHealthReport,
+  hasCliFlag,
   inspectCookiesData,
+  isDirectExecution,
   loadJsonConfig,
   mergeCookieDataIntoFile,
   pruneCookiesFile,
+  readCliFlag,
   summarizeCookiesByStore,
 } from "@rdartus/patchright-kit";
 import {
   DEFAULT_STORE_COOKIE_DOMAINS,
   KNOWN_STORE_IDS,
 } from "./store/stores.js";
-
-function readFlagValue(argv: string[], flag: string): string | undefined {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith(`${flag}=`)) {
-      return arg.slice(flag.length + 1).trim();
-    }
-    if (arg === flag && i + 1 < argv.length) {
-      return argv[i + 1].trim();
-    }
-  }
-  return undefined;
-}
 
 function parseOptionalUidGid(value: string | undefined): number | undefined {
   if (!value || !value.trim()) {
@@ -128,11 +117,11 @@ async function main(): Promise<void> {
   dotenv.config({ quiet: true });
 
   const argv = process.argv.slice(2);
-  const exportB64 = argv.includes("--b64");
-  const shouldPrune = argv.includes("--prune") || argv.includes("--clean");
-  const mergePath = readFlagValue(argv, "--merge");
+  const exportB64 = hasCliFlag(argv, "--b64");
+  const shouldPrune = hasCliFlag(argv, "--prune", "--clean");
+  const mergePath = readCliFlag(argv, "--merge");
   const filePath =
-    readFlagValue(argv, "--file") ||
+    readCliFlag(argv, "--file") ||
     process.env.SESSION_COOKIES_FILE?.trim() ||
     "./secrets/cookies.json";
   const b64Env = process.env.SESSION_COOKIES_B64?.trim();
@@ -211,10 +200,7 @@ async function main(): Promise<void> {
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isDirectExecution(import.meta.url)) {
   main().catch((error) => {
     const msg = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${msg}\n`);

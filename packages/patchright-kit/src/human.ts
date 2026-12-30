@@ -348,4 +348,26 @@ export class Humanizer {
 
     await this.delay(80, 220);
   }
+
+  /**
+   * Performs gentle, progressive reading scrolls with randomized pauses to
+   * keep page interaction pacing natural without rushing navigation.
+   */
+  async simulateReading(
+    page: Page,
+    options: { minDelayMs?: number; maxDelayMs?: number; scrolls?: number } = {},
+  ): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+    const minDelayMs = Math.max(0, options.minDelayMs ?? 350);
+    const maxDelayMs = Math.max(minDelayMs, options.maxDelayMs ?? 900);
+    const scrolls = Math.max(1, Math.round(options.scrolls ?? 2));
+
+    for (let i = 0; i < scrolls; i += 1) {
+      const distance = Math.round(220 + this.#rng() * 340);
+      await this.scroll(page, distance).catch(() => undefined);
+      await this.delay(minDelayMs, maxDelayMs);
+    }
+  }
 }

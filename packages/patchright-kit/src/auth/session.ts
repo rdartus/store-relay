@@ -1,15 +1,8 @@
-import {
-  chmod,
-  chown,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { BrowserContext } from "patchright";
+import { writeFileAtomic } from "../fs.js";
 import type { StructuredLogger } from "../observability/logger.js";
 
 export const DEFAULT_NOISE_COOKIE_DOMAINS: readonly string[] = [
@@ -921,30 +914,35 @@ async function readExistingCookieJar(filePath: string): Promise<unknown | null> 
   return JSON.parse(rawContent) as unknown;
 }
 
+/**
+ * Computes a deterministic in-memory SHA-256 fingerprint of a cookie list
+ * without ever exposing cookie values.
+ */
+export function computeCookiesFingerprint(
+  cookies: readonly NormalizedCookie[],
+): string {
+  const entries = cookies
+    .map((c) => {
+      const host = (c.domain ?? c.url ?? "").toLowerCase();
+      const cookiePath = c.path ?? "/";
+      const expires = c.expires ?? 0;
+      return `${host}|${cookiePath}|${c.name}|${c.value}|${expires}`;
+    })
+    .sort();
+  return createHash("sha256").update(entries.join("\n")).digest("hex");
+}
+
 async function writeCookieJarAtomically(
   filePath: string,
   payload: CookieJarFile,
   options: { mode?: number; ownerUid?: number; ownerGid?: number } = {},
 ): Promise<void> {
-  const mode = options.mode ?? 0o600;
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await writeFile(tmpPath, JSON.stringify(payload, null, 2), {
-      encoding: "utf8",
-      mode,
-    });
-    await chmod(tmpPath, mode).catch(() => undefined);
-    if (options.ownerUid !== undefined && options.ownerGid !== undefined) {
-      await chown(tmpPath, options.ownerUid, options.ownerGid).catch(
-        () => undefined,
-      );
-    }
-    await rename(tmpPath, filePath);
-  } catch (error) {
-    await rm(tmpPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomic(filePath, JSON.stringify(payload, null, 2), {
+    encoding: "utf8",
+    mode: options.mode ?? 0o600,
+    ownerUid: options.ownerUid,
+    ownerGid: options.ownerGid,
+  });
 }
 
 function buildUpdatedStoreMetadata(

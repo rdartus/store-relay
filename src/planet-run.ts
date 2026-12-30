@@ -1,4 +1,3 @@
-import { pathToFileURL } from "node:url";
 import {
   DEFAULT_VIEWPORT,
   DiagnosticsCollector,
@@ -6,10 +5,15 @@ import {
   StealthBrowserManager,
   StructuredLogger,
   attachPageEvents,
+  buildHumanInterventionConfig,
+  buildRuntimeLogData,
   createRunId,
+  hasCliFlag,
+  isDirectExecution,
   loadSessionCookies,
   parseBooleanEnv,
   pruneOldRuns,
+  readCliFlag,
   resolveAngleBackend,
   runSannysoftCheck,
   saveCookiesToFile,
@@ -21,19 +25,6 @@ import {
 import { loadStoreRelayConfig } from "./store/config.js";
 import { claimPlanetFreeGames } from "./store/planet/claimer.js";
 import { scanPlanetFreeGames } from "./store/planet/scanner.js";
-
-function readFlagValue(argv: string[], flag: string): string | undefined {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith(`${flag}=`)) {
-      return arg.slice(flag.length + 1).trim();
-    }
-    if (arg === flag && i + 1 < argv.length) {
-      return argv[i + 1].trim();
-    }
-  }
-  return undefined;
-}
 
 export async function runPlanet(
   argv: string[] = process.argv.slice(2),
@@ -50,17 +41,17 @@ export async function runPlanet(
   }
 
   const scanOnly =
-    argv.includes("--scan-only") ||
+    hasCliFlag(argv, "--scan-only") ||
     parseBooleanEnv(process.env.PLANET_SCAN_ONLY, false);
 
   const retryCollectedGoat =
-    argv.includes("--retry-collected-goat") ||
+    hasCliFlag(argv, "--retry-collected-goat") ||
     parseBooleanEnv(process.env.PLANET_RETRY_COLLECTED_GOAT, false);
 
   let dryRun = config.dryRun;
-  if (argv.includes("--dry-run")) {
+  if (hasCliFlag(argv, "--dry-run")) {
     dryRun = true;
-  } else if (argv.includes("--claim")) {
+  } else if (hasCliFlag(argv, "--claim")) {
     dryRun = false;
   } else if (
     process.env.PLANET_DRY_RUN !== undefined &&
@@ -69,7 +60,7 @@ export async function runPlanet(
     dryRun = parseBooleanEnv(process.env.PLANET_DRY_RUN, config.dryRun);
   }
 
-  const filterFlag = readFlagValue(argv, "--filter");
+  const filterFlag = readCliFlag(argv, "--filter");
   const titleFilter = filterFlag
     ? filterFlag
         .split(",")
@@ -112,20 +103,13 @@ export async function runPlanet(
     status: "START",
     url: config.stores.planet.url,
     message: "Starting Planet run",
-    data: {
+    data: buildRuntimeLogData(config, resolvedAngle, diagnostics, {
       scan_only: scanOnly,
       dry_run: dryRun,
       retry_collected_goat: retryCollectedGoat,
       title_filter: titleFilter,
-      headful: config.headful,
-      gpu_mode: config.gpuMode,
-      angle_backend: resolvedAngle.backend,
-      angle_backend_source: resolvedAngle.source,
-      ...(resolvedAngle.vendorId ? { gpu_vendor_id: resolvedAngle.vendorId } : {}),
-      ...(resolvedAngle.drmNode ? { gpu_drm_node: resolvedAngle.drmNode } : {}),
-      sannysoft_check: config.runSannysoftCheck,
       cookies_file: config.sessionCookiesFile,
-    },
+    }),
   });
 
   const browserManager = new StealthBrowserManager({
@@ -171,12 +155,7 @@ export async function runPlanet(
         logger,
         humanizer,
         diagnostics,
-        humanIntervention: {
-          enabled: config.remoteUiEnabled,
-          timeoutMs: config.humanInterventionTimeoutMs,
-          remoteUiUrl: config.remoteUiUrl,
-          notifyWebhookUrl: config.notifyWebhookUrl,
-        },
+        humanIntervention: buildHumanInterventionConfig(config),
       });
     }
 
@@ -213,12 +192,7 @@ export async function runPlanet(
         logger,
         diagnostics,
         humanizer,
-        humanIntervention: {
-          enabled: config.remoteUiEnabled,
-          timeoutMs: config.humanInterventionTimeoutMs,
-          remoteUiUrl: config.remoteUiUrl,
-          notifyWebhookUrl: config.notifyWebhookUrl,
-        },
+        humanIntervention: buildHumanInterventionConfig(config),
       });
       goatRedeemAttempted = claimReport.goatRedeemAttempted;
 
@@ -276,10 +250,7 @@ export async function runPlanet(
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isDirectExecution(import.meta.url)) {
   runPlanet().catch((error) => {
     const msg = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${msg}\n`);

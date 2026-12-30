@@ -1,20 +1,22 @@
-import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   DEFAULT_VIEWPORT,
   StealthBrowserManager,
   StructuredLogger,
   clearDirectoryContents,
+  computeCookiesFingerprint,
   createRunId,
   formatCookieInspectionReport,
   formatStoreCookieHealthReport,
+  hasCliFlag,
   inspectCookiesData,
   isAnyVisible,
+  isDirectExecution,
   mergeCookieDataIntoFile,
   parseBooleanEnv,
+  readCliFlag,
   resolveAngleBackend,
   summarizeCookiesByStore,
   waitForDomStable,
@@ -22,6 +24,8 @@ import {
   type SaveCookiesOptions,
   type SaveCookiesResult,
 } from "@rdartus/patchright-kit";
+
+export { computeCookiesFingerprint };
 import { loadStoreRelayConfig } from "./store/config.js";
 import {
   getStoreDomainGroups,
@@ -36,24 +40,6 @@ export interface SessionInitOptions {
   manual?: boolean;
   filterDomains: boolean;
   resetCookies: boolean;
-}
-
-/**
- * Computes a deterministic in-memory SHA-256 fingerprint of a cookie list
- * without ever exposing cookie values.
- */
-export function computeCookiesFingerprint(
-  cookies: readonly NormalizedCookie[],
-): string {
-  const entries = cookies
-    .map((c) => {
-      const host = (c.domain ?? c.url ?? "").toLowerCase();
-      const cookiePath = c.path ?? "/";
-      const expires = c.expires ?? 0;
-      return `${host}|${cookiePath}|${c.name}|${c.value}|${expires}`;
-    })
-    .sort();
-  return createHash("sha256").update(entries.join("\n")).digest("hex");
 }
 
 /**
@@ -83,33 +69,16 @@ export async function persistCapturedCookies(
   });
 }
 
-function readFlagValue(argv: string[], flag: string): string | undefined {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith(`${flag}=`)) {
-      return arg.slice(flag.length + 1).trim();
-    }
-    if (arg === flag && i + 1 < argv.length) {
-      return argv[i + 1].trim();
-    }
-  }
-  return undefined;
-}
-
-function hasFlag(argv: string[], ...flags: string[]): boolean {
-  return argv.some((arg) => flags.includes(arg));
-}
-
 export function parseSessionInitOptions(
   argv: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
 ): SessionInitOptions {
   const rawTarget =
-    readFlagValue(argv, "--target") || env.SESSION_TARGET?.trim() || "odysseus";
+    readCliFlag(argv, "--target") || env.SESSION_TARGET?.trim() || "odysseus";
   const target = parseStoreId(rawTarget);
 
   const customUrl =
-    readFlagValue(argv, "--url") || env.SESSION_TARGET_URL?.trim() || undefined;
+    readCliFlag(argv, "--url") || env.SESSION_TARGET_URL?.trim() || undefined;
   if (customUrl) {
     const parsed = new URL(customUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -120,12 +89,12 @@ export function parseSessionInitOptions(
   }
 
   const defaultIsolated = target !== "odysseus";
-  const isolated = hasFlag(argv, "--isolated", "--private")
+  const isolated = hasCliFlag(argv, "--isolated", "--private")
     ? true
     : parseBooleanEnv(env.SESSION_ISOLATED, defaultIsolated);
 
   let manual: boolean | undefined;
-  if (hasFlag(argv, "--manual")) {
+  if (hasCliFlag(argv, "--manual")) {
     manual = true;
   } else if (
     env.SESSION_INIT_MANUAL !== undefined &&
@@ -134,11 +103,11 @@ export function parseSessionInitOptions(
     manual = parseBooleanEnv(env.SESSION_INIT_MANUAL, false);
   }
 
-  const filterDomains = hasFlag(argv, "--filter-domains")
+  const filterDomains = hasCliFlag(argv, "--filter-domains")
     ? true
     : parseBooleanEnv(env.SESSION_FILTER_DOMAINS, false);
 
-  const resetCookies = hasFlag(argv, "--reset-cookies")
+  const resetCookies = hasCliFlag(argv, "--reset-cookies")
     ? true
     : parseBooleanEnv(env.SESSION_RESET_COOKIES, false);
 
@@ -467,10 +436,7 @@ export async function initSession(
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isDirectExecution(import.meta.url)) {
   initSession().catch((error) => {
     const msg = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${msg}\n`);

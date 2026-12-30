@@ -10,7 +10,27 @@ export const DEFAULT_HUMAN_CHALLENGE_SELECTORS: SelectorChain = [
   { css: "iframe[title*='reCAPTCHA' i]" },
   { css: "iframe[src*='challenges.cloudflare.com']" },
   { css: "iframe[src*='arkoselabs']" },
+  { css: "#challenge-form" },
+  { css: "#challenge-running" },
+  { css: "#challenge-stage" },
+  { css: ".cf-turnstile" },
+  { css: "input[name='cf-turnstile-response']" },
 ];
+
+const CLOUDFLARE_INTERSTITIAL_TITLE_RE =
+  /^(just a moment|attention required|one more step|checking your browser|verify you are human)/i;
+
+/**
+ * Pure helper detecting common Cloudflare / anti-bot interstitial page titles
+ * (useful when Turnstile widgets live inside a closed Shadow DOM).
+ */
+export function isCloudflareInterstitialTitle(title: string): boolean {
+  const normalized = title.trim();
+  if (!normalized) {
+    return false;
+  }
+  return CLOUDFLARE_INTERSTITIAL_TITLE_RE.test(normalized);
+}
 
 export class HumanInterventionRequiredError extends Error {
   readonly reason: string;
@@ -57,6 +77,10 @@ export async function detectHumanIntervention(
   selectors: SelectorChain = DEFAULT_HUMAN_CHALLENGE_SELECTORS,
   timeoutMs = 500,
 ): Promise<{ needed: boolean; selectorText?: string }> {
+  const title = await page.title().catch(() => "");
+  if (isCloudflareInterstitialTitle(title)) {
+    return { needed: true, selectorText: `title:${title}` };
+  }
   const check = await isAnyVisible(page, selectors, timeoutMs);
   return { needed: check.visible, selectorText: check.selectorText };
 }

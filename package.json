@@ -36,7 +36,7 @@
     "docker:planet:run": "docker compose run --rm --service-ports -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/planet-run.js store-relay"
   },
   "dependencies": {
-    "@rdartus/patchright-kit": "^1.2.0",
+    "@rdartus/patchright-kit": "^1.4.0",
     "dotenv": "^17.2.0",
     "patchright": "1.61.1"
   },

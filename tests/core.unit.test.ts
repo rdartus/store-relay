@@ -4,18 +4,30 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
+import { stat } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import {
+  DEFAULT_HUMAN_CHALLENGE_SELECTORS,
+  DiagnosticsCollector,
+  Humanizer,
   SecretValue,
   StructuredLogger,
+  applyStartupJitter,
   buildChromiumArgs,
+  buildHumanInterventionConfig,
+  buildRuntimeLogData,
   cleanDomHtml,
   cleanStaleChromiumLocks,
+  computeCookiesFingerprint,
   computeFittsSteps,
   computeSafeTargetPoint,
   computeViewport,
   evaluateSannysoftResults,
   generateBezierPoints,
   hasAccessibleRenderNode,
+  hasCliFlag,
+  isCloudflareInterstitialTitle,
+  isDirectExecution,
   loadCoreRuntimeConfig,
   loadJsonConfig,
   minimumJerk,
@@ -23,7 +35,12 @@ import {
   parseBooleanEnv,
   parseDurationMs,
   pruneOldRuns,
+  readCliFlag,
   resolveAngleBackend,
+  resolveSiteUrl,
+  retryWithBackoff,
+  writeFileAtomic,
+  writeJsonAtomic,
 } from "@rdartus/patchright-kit";
 
 function seededRng(seed = 42): () => number {
@@ -626,5 +643,220 @@ describe("architecture boundaries", () => {
         `Architecture boundary violation in ${file}: @rdartus/patchright-kit must not import store-relay code`,
       );
     }
+  });
+});
+
+describe("patchright-kit 1.3.0 shared primitives", () => {
+  it("writes files and JSON atomically with mode and without colliding tmp files", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "kit-atomic-"));
+    try {
+      const target = path.join(tmpDir, "nested", "data.txt");
+      await writeFileAtomic(target, "hello atomic", { mode: 0o600 });
+      assert.equal(await readFile(target, "utf8"), "hello atomic");
+      const mode = (await stat(target)).mode & 0o777;
+      assert.equal(mode, 0o600);
+
+      const jsonTarget = path.join(tmpDir, "nested", "state.json");
+      await Promise.all(
+        Array.from({ length: 12 }, (_, idx) =>
+          writeJsonAtomic(jsonTarget, { idx, ok: true }, { mode: 0o600 }),
+        ),
+      );
+      const parsed = JSON.parse(await readFile(jsonTarget, "utf8")) as {
+        idx: number;
+        ok: boolean;
+      };
+      assert.equal(parsed.ok, true);
+      const files = await readdir(path.join(tmpDir, "nested"));
+      assert.deepEqual(files.sort(), ["data.txt", "state.json"]);
+
+      // Error path cleans up temp file
+      const dirAsFile = path.join(tmpDir, "existing-dir");
+      await mkdir(dirAsFile);
+      await assert.rejects(() => writeFileAtomic(dirAsFile, "should fail"));
+      const rootEntries = await readdir(tmpDir);
+      assert.deepEqual(
+        rootEntries.filter((f) => f.endsWith(".tmp")),
+        [],
+      );
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("retries with deterministic exponential backoff and honors shouldRetry", async () => {
+    const delays: number[] = [];
+    const onRetryCalls: Array<{ attempt: number; delayMs: number }> = [];
+    let calls = 0;
+
+    const result = await retryWithBackoff(
+      async (attempt) => {
+        calls += 1;
+        if (attempt < 3) {
+          throw new Error(`transient-${attempt}`);
+        }
+        return "ok";
+      },
+      {
+        maxAttempts: 4,
+        baseDelayMs: 100,
+        maxDelayMs: 500,
+        jitterRatio: 0.25,
+        rng: () => 0.5, // zero jitter delta
+        sleepFn: async (ms) => {
+          delays.push(ms);
+        },
+        onRetry: (_err, attempt, delayMs) => {
+          onRetryCalls.push({ attempt, delayMs });
+        },
+      },
+    );
+
+    assert.equal(result, "ok");
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [100, 200]);
+    assert.deepEqual(onRetryCalls, [
+      { attempt: 1, delayMs: 100 },
+      { attempt: 2, delayMs: 200 },
+    ]);
+
+    let fatalCalls = 0;
+    await assert.rejects(
+      () =>
+        retryWithBackoff(
+          async () => {
+            fatalCalls += 1;
+            throw new Error("fatal");
+          },
+          {
+            maxAttempts: 5,
+            shouldRetry: () => false,
+            sleepFn: async () => undefined,
+          },
+        ),
+      /fatal/,
+    );
+    assert.equal(fatalCalls, 1);
+
+    await assert.rejects(() =>
+      retryWithBackoff(async () => "x", { maxAttempts: 0 }),
+    );
+  });
+
+  it("parses CLI flags and checks direct execution cleanly", () => {
+    const argv = ["node", "/tmp/script.js", "--engine=pandoc", "--slug", "demo", "--force"];
+    assert.equal(readCliFlag(argv.slice(2), "--engine"), "pandoc");
+    assert.equal(readCliFlag(argv.slice(2), "--slug"), "demo");
+    assert.equal(readCliFlag(argv.slice(2), "--missing"), undefined);
+    assert.equal(hasCliFlag(argv.slice(2), "--force"), true);
+    assert.equal(hasCliFlag(argv.slice(2), "--dry-run"), false);
+
+    assert.equal(isDirectExecution(pathToFileURL("/tmp/script.js").href, argv), true);
+    assert.equal(isDirectExecution(pathToFileURL("/tmp/other.js").href, argv), false);
+    assert.equal(isDirectExecution(pathToFileURL("/tmp/script.js").href, ["node"]), false);
+  });
+
+  it("resolves site URLs safely with or without trailing slash", () => {
+    assert.equal(
+      resolveSiteUrl("https://example.com", "manage/subscriptions/daily-rewards"),
+      "https://example.com/manage/subscriptions/daily-rewards",
+    );
+    assert.equal(
+      resolveSiteUrl("https://example.com/", "manage/subscriptions/daily-rewards"),
+      "https://example.com/manage/subscriptions/daily-rewards",
+    );
+    assert.equal(
+      resolveSiteUrl("https://example.com/sub/", "/root/path"),
+      "https://example.com/root/path",
+    );
+    assert.equal(
+      resolveSiteUrl("https://example.com/", "https://other.example.org/x"),
+      "https://other.example.org/x",
+    );
+  });
+
+  it("builds runtime log data, human intervention config, and applies startup jitter", async () => {
+    const runtime = loadCoreRuntimeConfig({
+      LOG_LEVEL: "debug",
+      REMOTE_UI_ENABLED: "true",
+      REMOTE_UI_PORT: "6081",
+      HUMAN_INTERVENTION_TIMEOUT: "2m",
+    });
+    const logger = new StructuredLogger({
+      runId: "run-20261230-000000-0001",
+      artifactsDir: os.tmpdir(),
+      writeToFile: false,
+      stdout: () => undefined,
+    });
+    const diagnostics = new DiagnosticsCollector(os.tmpdir(), logger.runId, logger);
+    const data = buildRuntimeLogData(
+      runtime,
+      { backend: "vulkan", source: "auto-amd", drmNode: "renderD128", vendorId: "0x1002" },
+      diagnostics,
+      { version: "1.3.0" },
+    );
+    assert.equal(data.angle_backend, "vulkan");
+    assert.equal(data.gpu_vendor_id, "0x1002");
+    assert.equal(data.remote_ui_enabled, true);
+    assert.equal(data.version, "1.3.0");
+
+    const hi = buildHumanInterventionConfig(runtime);
+    assert.equal(hi.enabled, true);
+    assert.equal(hi.timeoutMs, 120_000);
+
+    const slept: number[] = [];
+    const applied = await applyStartupJitter(1_000, logger, {
+      rngInt: () => 420,
+      sleepFn: async (ms) => {
+        slept.push(ms);
+      },
+    });
+    assert.equal(applied, 420);
+    assert.deepEqual(slept, [420]);
+    assert.equal(await applyStartupJitter(0, logger), 0);
+  });
+
+  it("computes deterministic order-independent cookie fingerprints", () => {
+    const a = computeCookiesFingerprint([
+      { name: "b", value: "2", domain: "example.com", path: "/", expires: 100 },
+      { name: "a", value: "1", domain: "example.com", path: "/", expires: 200 },
+    ]);
+    const b = computeCookiesFingerprint([
+      { name: "a", value: "1", domain: "example.com", path: "/", expires: 200 },
+      { name: "b", value: "2", domain: "example.com", path: "/", expires: 100 },
+    ]);
+    const c = computeCookiesFingerprint([
+      { name: "a", value: "changed", domain: "example.com", path: "/", expires: 200 },
+      { name: "b", value: "2", domain: "example.com", path: "/", expires: 100 },
+    ]);
+    assert.equal(a, b);
+    assert.notEqual(a, c);
+    assert.equal(a.length, 64);
+  });
+});
+
+describe("patchright-kit 1.4.0 Cloudflare detection & reading pacing", () => {
+  it("recognizes Cloudflare interstitial titles and avoids false positives", () => {
+    assert.equal(isCloudflareInterstitialTitle("Just a moment..."), true);
+    assert.equal(isCloudflareInterstitialTitle("Attention Required! | Cloudflare"), true);
+    assert.equal(isCloudflareInterstitialTitle("Checking your browser before accessing"), true);
+    assert.equal(isCloudflareInterstitialTitle("Verify you are human"), true);
+    assert.equal(isCloudflareInterstitialTitle("Shadow Slave - Chapter 1"), false);
+    assert.equal(isCloudflareInterstitialTitle(""), false);
+  });
+
+  it("includes Cloudflare Turnstile/challenge DOM selectors by default", () => {
+    const cssList = DEFAULT_HUMAN_CHALLENGE_SELECTORS.map((s) =>
+      "css" in s ? s.css : "",
+    );
+    assert.ok(cssList.includes("#challenge-form"));
+    assert.ok(cssList.includes("#challenge-stage"));
+    assert.ok(cssList.includes(".cf-turnstile"));
+    assert.ok(cssList.includes("input[name='cf-turnstile-response']"));
+  });
+
+  it("no-ops simulateReading when Humanizer is disabled", async () => {
+    const humanizer = new Humanizer({ enabled: false });
+    await humanizer.simulateReading({} as never);
   });
 });

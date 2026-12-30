@@ -1,8 +1,5 @@
-import { randomInt } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import type { BrowserContext, Page } from "patchright";
 import {
   DEFAULT_VIEWPORT,
@@ -10,14 +7,17 @@ import {
   Humanizer,
   StealthBrowserManager,
   StructuredLogger,
+  applyStartupJitter,
   createRunId,
   detectHumanIntervention,
   findFirstVisible,
   formatStoreCookieHealthReport,
   inspectCookiesData,
   isAnyVisible,
+  isDirectExecution,
   loadSessionCookies,
   pruneOldRuns,
+  readCliFlag,
   resolveAngleBackend,
   saveCookiesToFile,
   summarizeCookiesByStore,
@@ -75,19 +75,6 @@ export interface RunKeepAliveInContextOptions {
 
 const LOGIN_URL_PATTERN_RE =
   /\/(login|signin|sign-in|ap\/signin|auth\/login|id\/login)\b/i;
-
-function readFlagValue(argv: string[], flag: string): string | undefined {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith(`${flag}=`)) {
-      return arg.slice(flag.length + 1).trim();
-    }
-    if (arg === flag && i + 1 < argv.length) {
-      return argv[i + 1].trim();
-    }
-  }
-  return undefined;
-}
 
 /**
  * Selects which stores keep-alive should visit based on explicit override,
@@ -567,7 +554,7 @@ export async function runKeepAliveInContext(
 export async function runKeepAlive(
   argv: string[] = process.argv.slice(2),
 ): Promise<KeepAliveReport> {
-  const storesFlag = readFlagValue(argv, "--stores");
+  const storesFlag = readCliFlag(argv, "--stores");
   const overrideStores = storesFlag ? parseStoreIdList(storesFlag) : undefined;
 
   const config = await loadStoreRelayConfig(process.env, {
@@ -606,13 +593,7 @@ export async function runKeepAlive(
 
   await pruneOldRuns(config.artifactsDir, config.artifactsRetentionRuns);
 
-  if (config.startupJitterMaxMs > 0) {
-    const jitterMs = randomInt(0, config.startupJitterMaxMs + 1);
-    logger.info("STARTUP_JITTER", `Sleeping ${jitterMs}ms before keep-alive`, {
-      data: { jitter_ms: jitterMs, max_ms: config.startupJitterMaxMs },
-    });
-    await sleep(jitterMs);
-  }
+  await applyStartupJitter(config.startupJitterMaxMs, logger);
 
   const browserManager = new StealthBrowserManager({
     profileDir: config.profileDir,
@@ -651,10 +632,7 @@ export async function runKeepAlive(
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isDirectExecution(import.meta.url)) {
   runKeepAlive().catch((error) => {
     const msg = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${msg}\n`);

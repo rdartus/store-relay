@@ -1,14 +1,15 @@
-import { randomInt } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import {
   DEFAULT_VIEWPORT,
   DiagnosticsCollector,
   Humanizer,
   StealthBrowserManager,
   StructuredLogger,
+  applyStartupJitter,
   attachPageEvents,
+  buildHumanInterventionConfig,
+  buildRuntimeLogData,
   createRunId,
+  isDirectExecution,
   loadSessionCookies,
   pruneOldRuns,
   resolveAngleBackend,
@@ -72,21 +73,11 @@ export async function main(): Promise<void> {
     status: "START",
     url: config.targetStoreUrl || undefined,
     message: "Starting store-relay run",
-    data: {
+    data: buildRuntimeLogData(config, resolvedAngle, diagnostics, {
       version: "0.9.0",
-      headful: config.headful,
-      gpu_mode: config.gpuMode,
-      angle_backend: resolvedAngle.backend,
-      angle_backend_source: resolvedAngle.source,
-      ...(resolvedAngle.vendorId ? { gpu_vendor_id: resolvedAngle.vendorId } : {}),
-      ...(resolvedAngle.drmNode ? { gpu_drm_node: resolvedAngle.drmNode } : {}),
-      use_dev_shm: config.useDevShm,
-      humanize: config.humanize,
       dry_run: config.dryRun,
       claim_free_games: config.claimFreeGames,
       age_gate_birthdate: config.ageGateBirthdate.raw,
-      sannysoft_check: config.runSannysoftCheck,
-      trace_enabled: config.traceEnabled,
       keepalive_on_start: config.keepAlive.onStart,
       stores_enabled: {
         odysseus: config.stores.odysseus.enabled,
@@ -101,14 +92,8 @@ export async function main(): Promise<void> {
       totp_configured: Boolean(config.totpSecret),
       trust_device: config.trustDevice,
       free_games_url: config.freeGamesUrl,
-      remote_ui_enabled: config.remoteUiEnabled,
-      remote_ui_url: config.remoteUiEnabled ? config.remoteUiUrl : undefined,
-      session_cookies_file: config.sessionCookiesFile,
-      log_level: config.logLevel,
       config_file: config.configFilePath ?? "defaults",
-      profile_dir: config.profileDir,
-      artifacts_dir: diagnostics.runDir,
-    },
+    }),
   });
 
   // Housekeeping: prune old run-* artifact directories.
@@ -123,13 +108,7 @@ export async function main(): Promise<void> {
   }
 
   // Optional startup jitter for CronJob anti-periodicity.
-  if (config.startupJitterMaxMs > 0) {
-    const jitterMs = randomInt(0, config.startupJitterMaxMs + 1);
-    logger.info("STARTUP_JITTER", `Sleeping ${jitterMs}ms before browser launch`, {
-      data: { jitter_ms: jitterMs, max_ms: config.startupJitterMaxMs },
-    });
-    await sleep(jitterMs);
-  }
+  await applyStartupJitter(config.startupJitterMaxMs, logger);
 
   const browserManager = new StealthBrowserManager({
     profileDir: config.profileDir,
@@ -145,12 +124,7 @@ export async function main(): Promise<void> {
   });
 
   const humanizer = new Humanizer({ enabled: config.humanize });
-  const humanIntervention = {
-    enabled: config.remoteUiEnabled,
-    timeoutMs: config.humanInterventionTimeoutMs,
-    remoteUiUrl: config.remoteUiUrl,
-    notifyWebhookUrl: config.notifyWebhookUrl,
-  };
+  const humanIntervention = buildHumanInterventionConfig(config);
 
   let detachEvents: (() => void) | undefined;
   let hadError = false;
@@ -472,10 +446,7 @@ export async function main(): Promise<void> {
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isDirectExecution(import.meta.url)) {
   main().catch((error) => {
     const msg = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${msg}\n`);

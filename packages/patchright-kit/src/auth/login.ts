@@ -122,7 +122,7 @@ export async function performSimpleLogin(
       step: "AUTH_NAVIGATE",
       status: "START",
       url: siteUrl,
-      message: "Navigating to target store URL",
+      message: "Navigating to target site URL",
     });
     await page.goto(siteUrl, { waitUntil: "domcontentloaded" });
     await waitForDomStable(page, { logger });

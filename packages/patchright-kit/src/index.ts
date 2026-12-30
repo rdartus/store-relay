@@ -38,6 +38,26 @@ export {
 } from "./browser.js";
 
 export {
+  writeFileAtomic,
+  writeJsonAtomic,
+  type WriteFileAtomicOptions,
+} from "./fs.js";
+
+export { retryWithBackoff, type RetryOptions } from "./retry.js";
+
+export { hasCliFlag, isDirectExecution, readCliFlag } from "./cli.js";
+
+export {
+  applyStartupJitter,
+  buildHumanInterventionConfig,
+  buildRuntimeLogData,
+  withStealthBrowserSession,
+  type BrowserRunSession,
+  type BrowserRunSessionOptions,
+  type StartupJitterOptions,
+} from "./runtime.js";
+
+export {
   SelectorNotFoundError,
   ensureConditionOrReload,
   findFirstVisible,
@@ -45,6 +65,7 @@ export {
   formatSelectorChain,
   isAnyVisible,
   resolveSelector,
+  resolveSiteUrl,
   waitForDomStable,
   type AriaRole,
   type EnsureConditionOptions,
@@ -101,6 +122,7 @@ export {
 export {
   DEFAULT_NOISE_COOKIE_DOMAINS,
   clearDirectoryContents,
+  computeCookiesFingerprint,
   cookieMatchesAnyDomain,
   cookieMatchesDomain,
   encodeCookiesToBase64,
@@ -139,6 +161,7 @@ export {
   DEFAULT_HUMAN_CHALLENGE_SELECTORS,
   HumanInterventionRequiredError,
   detectHumanIntervention,
+  isCloudflareInterstitialTitle,
   sendInterventionWebhook,
   waitForHumanIntervention,
   type HumanInterventionResult,
