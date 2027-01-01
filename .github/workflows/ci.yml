@@ -131,12 +131,11 @@ jobs:
             org.opencontainers.image.version=${{ steps.ver.outputs.version }}
             org.opencontainers.image.description=Shared Patchright Google Chrome + Xvfb + optional noVNC + Intel iGPU VA-API runtime
           tags: |
-            type=raw,value=${{ steps.ver.outputs.version }}
-            type=raw,value=${{ steps.ver.outputs.major_minor }}
-            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
-            type=raw,value=patchright-${{ steps.ver.outputs.patchright_version }}
-            type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/patchright-kit-v') }}
+            type=raw,value=patchright-${{ steps.ver.outputs.patchright_version }}
+            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}
+            type=raw,value=${{ steps.ver.outputs.version }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -195,11 +194,10 @@ jobs:
             org.opencontainers.image.version=${{ steps.ver.outputs.version }}
             org.opencontainers.image.description=Resilient store automation with Patchright, iGPU, and Agent-Ready observability
           tags: |
-            type=raw,value=${{ steps.ver.outputs.version }}
-            type=raw,value=${{ steps.ver.outputs.major_minor }}
-            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
-            type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ steps.ver.outputs.major }},enable=${{ steps.ver.outputs.enable_major }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}
+            type=raw,value=${{ steps.ver.outputs.version }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
