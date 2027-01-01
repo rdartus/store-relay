@@ -196,6 +196,20 @@ export {
 } from "./observability/humanIntervention.js";
 
 export {
+  encodeNtfyHeader,
+  formatDurationHuman,
+  formatShortUrl,
+  isNtfyWebhookUrl,
+  resolveWebhookFormat,
+  sendNotificationWebhook,
+  type NtfyMessageOptions,
+  type NtfyPriority,
+  type NtfyViewAction,
+  type SendNotificationWebhookOptions,
+  type WebhookFormat,
+} from "./observability/webhook.js";
+
+export {
   StructuredLogger,
   createRunId,
   type ArtifactRefs,

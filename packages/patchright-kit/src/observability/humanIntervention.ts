@@ -2,6 +2,12 @@ import type { Page } from "patchright";
 import { isAnyVisible, type SelectorChain } from "../nav.js";
 import type { DiagnosticsCollector } from "./diagnostics.js";
 import type { StructuredLogger } from "./logger.js";
+import {
+  formatDurationHuman,
+  formatShortUrl,
+  sendNotificationWebhook,
+  type NtfyMessageOptions,
+} from "./webhook.js";
 
 export const DEFAULT_HUMAN_CHALLENGE_SELECTORS: SelectorChain = [
   { css: "iframe[src*='hcaptcha']" },
@@ -87,17 +93,65 @@ export async function detectHumanIntervention(
   return { needed: check.visible, selectorText: check.selectorText };
 }
 
+function formatInterventionNtfy(
+  payload: InterventionWebhookPayload,
+): NtfyMessageOptions {
+  const shortUrl = formatShortUrl(payload.url);
+  if (payload.event === "HUMAN_INTERVENTION_TIMEOUT") {
+    const lines = [
+      `Le délai d'attente (${formatDurationHuman(payload.timeout_ms)}) a expiré.`,
+      `**Raison** : \`${payload.reason}\``,
+      `**Page** : ${shortUrl}`,
+      `**Run** : \`${payload.run_id}\``,
+    ];
+    return {
+      title: "Timeout intervention humaine",
+      priority: "urgent",
+      tags: ["rotating_light", "hourglass"],
+      ...(payload.remote_ui_url
+        ? {
+            click: payload.remote_ui_url,
+            actions: [{ label: "Ouvrir noVNC", url: payload.remote_ui_url }],
+          }
+        : {}),
+      message: lines.join("\n"),
+    };
+  }
+
+  const lines = [
+    `**Raison** : \`${payload.reason}\``,
+    `**Page** : ${shortUrl}`,
+  ];
+  if (payload.timeout_ms > 0) {
+    lines.push(`**Délai** : ${formatDurationHuman(payload.timeout_ms)}`);
+  }
+  lines.push(`**Run** : \`${payload.run_id}\``);
+  return {
+    title: "Intervention humaine requise",
+    priority: "high",
+    tags: ["warning", "robot"],
+    ...(payload.remote_ui_url
+      ? {
+          click: payload.remote_ui_url,
+          actions: [
+            { label: "Ouvrir noVNC", url: payload.remote_ui_url, clear: true },
+          ],
+        }
+      : {}),
+    message: lines.join("\n"),
+  };
+}
+
 export async function sendInterventionWebhook(
   webhookUrl: string,
   payload: InterventionWebhookPayload,
   logger: StructuredLogger,
 ): Promise<void> {
   try {
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5_000),
+    const response = await sendNotificationWebhook(webhookUrl, {
+      ntfy: formatInterventionNtfy(payload),
+      jsonPayload: payload,
+      timeoutMs: 5_000,
     });
 
     if (!response.ok) {

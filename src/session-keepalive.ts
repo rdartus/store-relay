@@ -20,9 +20,11 @@ import {
   readCliFlag,
   resolveAngleBackend,
   saveCookiesToFile,
+  sendNotificationWebhook,
   summarizeCookiesByStore,
   waitForDomStable,
   type CookieInspectionSummary,
+  type NtfyMessageOptions,
   type StoreCookieHealth,
 } from "@rdartus/patchright-kit";
 import {
@@ -305,17 +307,62 @@ async function readCookieSummaryIfAvailable(
   }
 }
 
+interface KeepAliveWebhookPayload {
+  event: "KEEPALIVE_ATTENTION_REQUIRED";
+  run_id: string;
+  failing_stores: Array<{
+    store_id: string;
+    status: string;
+    reason?: string;
+  }>;
+  expiring_stores: Array<{
+    store_id: string;
+    status: string;
+    latest_persistent_expiry?: string | null;
+  }>;
+  timestamp: string;
+}
+
+function formatKeepAliveNtfy(
+  payload: KeepAliveWebhookPayload,
+): NtfyMessageOptions {
+  const sections: string[] = [];
+  if (payload.failing_stores.length > 0) {
+    sections.push("**Sessions en échec :**");
+    for (const store of payload.failing_stores) {
+      const reasonSuffix = store.reason ? ` (${store.reason})` : "";
+      sections.push(`- **${store.store_id}** : \`${store.status}\`${reasonSuffix}`);
+    }
+  }
+  if (payload.expiring_stores.length > 0) {
+    if (sections.length > 0) sections.push("");
+    sections.push("**Sessions bientôt expirées :**");
+    for (const store of payload.expiring_stores) {
+      sections.push(
+        `- **${store.store_id}** : expire le ${store.latest_persistent_expiry ?? "bientôt"}`,
+      );
+    }
+  }
+  sections.push("");
+  sections.push(`**Run** : \`${payload.run_id}\``);
+  return {
+    title: "store-relay - Sessions à renouveler",
+    priority: "high",
+    tags: ["key", "warning"],
+    message: sections.join("\n"),
+  };
+}
+
 async function sendKeepAliveWebhook(
   webhookUrl: string,
-  payload: Record<string, unknown>,
+  payload: KeepAliveWebhookPayload,
   logger: StructuredLogger,
 ): Promise<void> {
   try {
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5_000),
+    const response = await sendNotificationWebhook(webhookUrl, {
+      ntfy: formatKeepAliveNtfy(payload),
+      jsonPayload: payload,
+      timeoutMs: 5_000,
     });
     if (!response.ok) {
       logger.warn(
