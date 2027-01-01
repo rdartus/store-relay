@@ -1,5 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Frame, Locator, Page } from "patchright";
+import type { Frame, Locator, Page, Response } from "patchright";
+import {
+  resolveCloudflareTurnstile,
+  type CloudflareTurnstileOutcome,
+} from "./cloudflare.js";
+import type { Humanizer } from "./human.js";
+import { HttpStatusError, assertOkOrThrowHttpStatus } from "./http.js";
 import type { StructuredLogger } from "./observability/logger.js";
 
 export type AriaRole = Parameters<Page["getByRole"]>[0];
@@ -72,6 +78,134 @@ export async function ensureConditionOrReload(
   }
 
   return false;
+}
+
+export type GotoWaitUntil = NonNullable<Parameters<Page["goto"]>[1]>["waitUntil"];
+
+/**
+ * Navigation handle that tracks the latest main-document response.
+ * Essential because a 403/503 interstitial can resolve via redirect or
+ * reload: the initial response no longer represents the current document.
+ */
+export interface TrackedNavigation {
+  initialResponse: Response | null;
+  currentResponse(): Response | null;
+  dispose(): void;
+}
+
+/**
+ * Navigates to `url` while tracking the latest main-document response.
+ * The caller owns the handle and must call dispose() when done (or use
+ * gotoWithChallengeGuard, which disposes automatically).
+ */
+export async function gotoTracked(
+  page: Page,
+  url: string,
+  options: { waitUntil?: GotoWaitUntil } = {},
+): Promise<TrackedNavigation> {
+  const waitUntil = options.waitUntil ?? "domcontentloaded";
+  let latest: Response | null = null;
+  const onResponse = (res: Response): void => {
+    const req = res.request();
+    if (
+      res.frame() === page.mainFrame() &&
+      req.isNavigationRequest() &&
+      req.resourceType() === "document"
+    ) {
+      latest = res;
+    }
+  };
+  page.on("response", onResponse);
+  let initial: Response | null = null;
+  try {
+    initial = await page.goto(url, { waitUntil });
+  } catch (error) {
+    page.off("response", onResponse);
+    throw error;
+  }
+  return {
+    initialResponse: initial,
+    currentResponse: () => latest ?? initial,
+    dispose: () => page.off("response", onResponse),
+  };
+}
+
+export interface GotoWithChallengeGuardOptions {
+  humanizer?: Humanizer;
+  logger?: StructuredLogger;
+  waitUntil?: GotoWaitUntil;
+  cloudflareTurnstile?: {
+    detectTimeoutMs?: number;
+    resolveTimeoutMs?: number;
+  };
+  /**
+   * Human-in-the-loop delegate invoked after Turnstile resolution (e.g. a
+   * project-level guard wrapping waitForHumanIntervention). Returns true if
+   * a challenge was resolved through intervention, which skips the HTTP
+   * status assertion.
+   */
+  challengeGuard?: (page: Page) => Promise<boolean>;
+}
+
+export interface GuardedNavigationResult {
+  turnstileOutcome: CloudflareTurnstileOutcome;
+  challengeResolved: boolean;
+  response: Response | null;
+}
+
+/**
+ * goto + Turnstile resolution + optional human-challenge guard + HTTP check.
+ *
+ * The HTTP status is asserted on the LAST main-document response (not the
+ * initial one, stale if the interstitial redirected/reloaded), and skipped
+ * when a challenge was just resolved. Retryable statuses honor Retry-After
+ * before rethrowing, so callers can wrap this in retryWithBackoff with
+ * `shouldRetry: (err) => !(err instanceof HttpStatusError && !err.retryable)`.
+ */
+export async function gotoWithChallengeGuard(
+  page: Page,
+  url: string,
+  options: GotoWithChallengeGuardOptions = {},
+): Promise<GuardedNavigationResult> {
+  const { humanizer, logger, cloudflareTurnstile, challengeGuard } = options;
+  const nav = await gotoTracked(page, url, { waitUntil: options.waitUntil });
+  try {
+    const turnstileOutcome = await resolveCloudflareTurnstile(page, {
+      humanizer,
+      logger,
+      statusHint: nav.initialResponse?.status(),
+      detectTimeoutMs: cloudflareTurnstile?.detectTimeoutMs,
+      resolveTimeoutMs: cloudflareTurnstile?.resolveTimeoutMs,
+    });
+    const challengeResolved = (await challengeGuard?.(page)) ?? false;
+    if (!challengeResolved && turnstileOutcome !== "resolved") {
+      try {
+        assertOkOrThrowHttpStatus(nav.currentResponse(), url);
+      } catch (httpErr) {
+        if (
+          httpErr instanceof HttpStatusError &&
+          httpErr.retryable &&
+          httpErr.retryAfterMs &&
+          httpErr.retryAfterMs > 0
+        ) {
+          logger?.warn(
+            "NAV_HTTP_RETRY_AFTER",
+            `Honoring Retry-After (${httpErr.retryAfterMs}ms) on HTTP ${httpErr.status}`,
+            { url },
+          );
+          await sleep(httpErr.retryAfterMs);
+        }
+        throw httpErr;
+      }
+    }
+    return {
+      turnstileOutcome,
+      challengeResolved,
+      response: nav.currentResponse(),
+    };
+  } finally {
+    nav.dispose();
+  }
 }
 
 export type SelectorSpec =

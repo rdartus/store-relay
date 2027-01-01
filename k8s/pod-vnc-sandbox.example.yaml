@@ -1,0 +1,86 @@
+# Ephemeral headful + noVNC sandbox Pod for interactive behavior testing & fingerprint audits.
+# Matches the cluster's `remote-ui.gpu/vnc: "true"` Service (https://vnc.dartus.fr).
+# Usage:
+#   kubectl apply -n gpu -f k8s/pod-vnc-sandbox.example.yaml
+#   kubectl logs -n gpu -f pod/vnc-sandbox
+#   kubectl exec -n gpu pod/vnc-sandbox -- kill -USR1 1   # trigger diagnostic snapshot
+#   kubectl delete -n gpu pod/vnc-sandbox
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vnc-sandbox
+  namespace: gpu
+  labels:
+    remote-ui.gpu/vnc: "true"
+    app.kubernetes.io/name: vnc-sandbox
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    supplementalGroups:
+      - 44   # video
+      - 109  # render
+      - 104
+  containers:
+    - name: sandbox
+      image: ghcr.io/rdartus/store-relay:latest
+      imagePullPolicy: Always
+      env:
+        - name: APP_ENTRY
+          value: "dist/vnc-sandbox.js"
+        - name: TZ
+          value: "Europe/Paris"
+        - name: PLAYWRIGHT_HEADFUL
+          value: "1"
+        - name: REMOTE_UI_ENABLED
+          value: "1"
+        - name: REMOTE_UI_PORT
+          value: "6080"
+        - name: REMOTE_UI_PUBLIC_URL
+          value: "https://vnc.dartus.fr/vnc.html?autoconnect=true&resize=scale"
+        - name: BROWSER_GPU_MODE
+          value: "hardware"
+        - name: BROWSER_ANGLE_BACKEND
+          value: "auto"
+        - name: USE_DEV_SHM
+          value: "true"
+        - name: LOG_LEVEL
+          value: "debug"
+        - name: SANDBOX_URL
+          value: "https://bot.sannysoft.com/"
+        - name: SANDBOX_ISOLATED
+          value: "1"
+        - name: SANDBOX_FINGERPRINT
+          value: "1"
+        - name: SANDBOX_TIMEOUT
+          value: "1h"
+        # Uncomment for zero-injection stealth tests:
+        # - name: SANDBOX_PURE
+        #   value: "1"
+        - name: ARTIFACTS_DIR
+          value: "/app/artifacts"
+        - name: PROFILE_DIR
+          value: "/app/profile"
+      ports:
+        - name: novnc
+          containerPort: 6080
+          protocol: TCP
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 4Gi
+          devic.es/dri: 1
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+        - name: artifacts
+          mountPath: /app/artifacts
+  volumes:
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 2Gi
+    - name: artifacts
+      emptyDir: {}

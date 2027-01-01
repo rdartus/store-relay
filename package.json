@@ -25,6 +25,7 @@
     "session:init:goat": "SESSION_TARGET=goat SESSION_ISOLATED=1 tsx src/session-init.ts",
     "session:keepalive": "tsx src/session-keepalive.ts",
     "planet:run": "tsx src/planet-run.ts",
+    "sandbox:vnc": "PLAYWRIGHT_HEADFUL=1 LOG_LEVEL=debug tsx src/vnc-sandbox.ts",
     "docker:build:runtime": "docker buildx bake runtime-local",
     "docker:build": "docker buildx bake runtime-local && docker buildx bake local",
     "docker:run": "docker compose run --rm --service-ports store-relay",
@@ -33,10 +34,12 @@
     "docker:session:init:planet": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_TARGET=planet -e SESSION_ISOLATED=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
     "docker:session:init:goat": "docker compose run --rm --service-ports -e REMOTE_UI_ENABLED=1 -e SESSION_TARGET=goat -e SESSION_ISOLATED=1 -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-init.js store-relay",
     "docker:session:keepalive": "docker compose run --rm -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/session-keepalive.js store-relay",
-    "docker:planet:run": "docker compose run --rm --service-ports -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/planet-run.js store-relay"
+    "docker:planet:run": "docker compose run --rm --service-ports -e RUN_SANNYSOFT_CHECK=false -e APP_ENTRY=dist/planet-run.js store-relay",
+    "docker:sandbox:vnc": "docker compose run --rm --service-ports -e PLAYWRIGHT_HEADFUL=1 -e REMOTE_UI_ENABLED=1 -e LOG_LEVEL=debug -e APP_ENTRY=dist/vnc-sandbox.js store-relay",
+    "docker:sandbox:vnc:gpu": "docker compose -f compose.yaml -f compose.gpu.yaml run --rm --service-ports -e PLAYWRIGHT_HEADFUL=1 -e REMOTE_UI_ENABLED=1 -e LOG_LEVEL=debug -e APP_ENTRY=dist/vnc-sandbox.js store-relay"
   },
   "dependencies": {
-    "@rdartus/patchright-kit": "^1.4.1",
+    "@rdartus/patchright-kit": "^1.5.0",
     "dotenv": "^17.2.0",
     "patchright": "1.61.1"
   },

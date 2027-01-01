@@ -1,6 +1,6 @@
 {
   "name": "@rdartus/patchright-kit",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "type": "module",
   "description": "Shared Patchright stealth browser, humanizer, auth/2FA/session, and Agent-Ready observability kit",
   "main": "./dist/index.js",

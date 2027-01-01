@@ -14,15 +14,21 @@ import {
   StructuredLogger,
   applyStartupJitter,
   buildChromiumArgs,
+  buildDefaultAcceptLanguages,
   buildHumanInterventionConfig,
+  buildIgnoreDefaultArgs,
   buildRuntimeLogData,
   cleanDomHtml,
   cleanStaleChromiumLocks,
   computeCookiesFingerprint,
   computeFittsSteps,
+  computeFingerprintScore,
   computeSafeTargetPoint,
   computeViewport,
+  evaluateFingerprintAnomalies,
   evaluateSannysoftResults,
+  formatFingerprintReport,
+  formatPatchrightActionLine,
   generateBezierPoints,
   hasAccessibleRenderNode,
   hasCliFlag,
@@ -31,16 +37,22 @@ import {
   loadCoreRuntimeConfig,
   loadJsonConfig,
   minimumJerk,
+  parseAcceptLanguagesEnv,
   parseAngleBackend,
   parseBooleanEnv,
   parseDurationMs,
+  parseSandboxOptions,
   pruneOldRuns,
   readCliFlag,
+  renderReproScript,
   resolveAngleBackend,
   resolveSiteUrl,
   retryWithBackoff,
+  sanitizeNetworkHeaders,
+  seedProfileLanguagePreferences,
   writeFileAtomic,
   writeJsonAtomic,
+  type BrowserFingerprintSnapshot,
 } from "@rdartus/patchright-kit";
 
 function seededRng(seed = 42): () => number {
@@ -859,5 +871,289 @@ describe("patchright-kit 1.4.0 Cloudflare detection & reading pacing", () => {
   it("no-ops simulateReading when Humanizer is disabled", async () => {
     const humanizer = new Humanizer({ enabled: false });
     await humanizer.simulateReading({} as never);
+  });
+});
+
+describe("patchright-kit 1.5.0 fingerprint hardening & VNC sandbox", () => {
+  it("builds natural Accept-Language defaults and parses BROWSER_ACCEPT_LANGUAGES", () => {
+    assert.deepEqual(buildDefaultAcceptLanguages("fr-FR"), [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en",
+    ]);
+    assert.deepEqual(buildDefaultAcceptLanguages("en-US"), ["en-US", "en"]);
+    assert.deepEqual(buildDefaultAcceptLanguages("en"), ["en-US", "en"]);
+    assert.deepEqual(buildDefaultAcceptLanguages("de-DE"), [
+      "de-DE",
+      "de",
+      "en-US",
+      "en",
+    ]);
+
+    assert.equal(parseAcceptLanguagesEnv(undefined), undefined);
+    assert.equal(parseAcceptLanguagesEnv("  "), undefined);
+    assert.deepEqual(
+      parseAcceptLanguagesEnv("fr-FR, fr;q=0.9, EN-US;q=0.8, fr"),
+      ["fr-FR", "fr", "EN-US"],
+    );
+
+    const cfg = loadCoreRuntimeConfig({
+      BROWSER_LOCALE: "de-DE",
+      BROWSER_ACCEPT_LANGUAGES: "de-DE,de,en-US,en",
+      BROWSER_TIMEZONE: "Europe/Berlin",
+    });
+    assert.equal(cfg.locale, "de-DE");
+    assert.deepEqual(cfg.acceptLanguages, ["de-DE", "de", "en-US", "en"]);
+    assert.equal(cfg.timezoneId, "Europe/Berlin");
+  });
+
+  it("ignores Patchright's --disable-dev-shm-usage when useDevShm is true", () => {
+    assert.deepEqual(buildIgnoreDefaultArgs(true), ["--disable-dev-shm-usage"]);
+    assert.deepEqual(buildIgnoreDefaultArgs(false), []);
+  });
+
+  it("emits --lang, --window-position=0,0, merged --enable-features, and guards --disable-software-rasterizer", () => {
+    const hwNoGpu = buildChromiumArgs({
+      gpuMode: "hardware",
+      hardwareAvailable: false,
+      useDevShm: true,
+      windowSize: { width: 1920, height: 1080 },
+      locale: "fr-FR",
+    });
+    assert.ok(hwNoGpu.includes("--lang=fr-FR"));
+    assert.ok(hwNoGpu.includes("--window-position=0,0"));
+    assert.ok(
+      hwNoGpu.some(
+        (a) =>
+          a.startsWith("--enable-features=") &&
+          a.includes("CDPScreenshotNewSurface") &&
+          a.includes("VaapiVideoDecoder"),
+      ),
+    );
+    assert.ok(!hwNoGpu.includes("--disable-software-rasterizer"));
+
+    const customPos = buildChromiumArgs({
+      gpuMode: "software",
+      useDevShm: true,
+      windowSize: { width: 1280, height: 720 },
+      locale: "en-US",
+      extraArgs: ["--window-position=40,40", "--lang=de-DE"],
+    });
+    assert.equal(
+      customPos.filter((a) => a.startsWith("--window-position=")).length,
+      1,
+    );
+    assert.equal(customPos.filter((a) => a.startsWith("--lang=")).length, 1);
+  });
+
+  it("seeds Default/Preferences intl.accept_languages without clobbering existing keys", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "kit-prefs-"));
+    try {
+      await seedProfileLanguagePreferences(tmpDir, ["fr-FR", "fr", "en-US", "en"]);
+      const prefsPath = path.join(tmpDir, "Default", "Preferences");
+      const created = JSON.parse(await readFile(prefsPath, "utf8")) as {
+        intl: { accept_languages: string };
+      };
+      assert.equal(created.intl.accept_languages, "fr-FR,fr,en-US,en");
+
+      await writeFile(
+        prefsPath,
+        JSON.stringify({ profile: { name: "Main" }, intl: { selected_languages: "en" } }),
+        "utf8",
+      );
+      await seedProfileLanguagePreferences(tmpDir, ["de-DE", "de"]);
+      const merged = JSON.parse(await readFile(prefsPath, "utf8")) as {
+        profile: { name: string };
+        intl: { selected_languages: string; accept_languages: string };
+      };
+      assert.equal(merged.profile.name, "Main");
+      assert.equal(merged.intl.selected_languages, "en");
+      assert.equal(merged.intl.accept_languages, "de-DE,de");
+
+      // Malformed JSON is left untouched safely
+      await writeFile(prefsPath, "{broken-json", "utf8");
+      await seedProfileLanguagePreferences(tmpDir, ["fr-FR"]);
+      assert.equal(await readFile(prefsPath, "utf8"), "{broken-json");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("evaluates and formats fingerprint anomalies accurately", () => {
+    const baseSnapshot: BrowserFingerprintSnapshot = {
+      collectedAt: "2026-12-31T12:00:00.000Z",
+      url: "https://example.com/",
+      userAgent:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      platform: "Linux x86_64",
+      vendor: "Google Inc.",
+      webdriver: false,
+      webdriverInNavigator: true,
+      language: "fr-FR",
+      languages: ["fr-FR", "fr", "en-US", "en"],
+      intlLocale: "fr-FR",
+      timeZone: "Europe/Paris",
+      timezoneOffsetMin: -60,
+      screen: {
+        width: 1920,
+        height: 1080,
+        availWidth: 1920,
+        availHeight: 1040,
+        colorDepth: 24,
+        pixelDepth: 24,
+      },
+      window: {
+        innerWidth: 1920,
+        innerHeight: 950,
+        outerWidth: 1920,
+        outerHeight: 1040,
+        screenX: 0,
+        screenY: 0,
+        devicePixelRatio: 1,
+      },
+      hardwareConcurrency: 8,
+      deviceMemory: 8,
+      maxTouchPoints: 0,
+      pluginsCount: 5,
+      pluginNames: ["PDF Viewer"],
+      pdfViewerEnabled: true,
+      webgl: {
+        contextType: "webgl2",
+        vendor: "WebKit",
+        renderer: "WebKit WebGL",
+        unmaskedVendor: "Google Inc. (AMD)",
+        unmaskedRenderer: "ANGLE (AMD, Radeon 780M, OpenGL 4.6)",
+        extensionCount: 30,
+      },
+      canvasHash: 12345,
+      mediaDevices: { audiooutput: 1, audioinput: 0, videoinput: 0 },
+      notificationPermission: "default",
+      permissionsNotificationsState: "prompt",
+      chromeObject: { present: true, keys: ["app", "csi", "loadTimes"] },
+      fontsDetected: { "Noto Color Emoji": true },
+      observedHeaders: {
+        "accept-language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+      },
+    };
+
+    const goodAnomalies = evaluateFingerprintAnomalies(baseSnapshot);
+    assert.equal(computeFingerprintScore(goodAnomalies), "good");
+    assert.ok(
+      formatFingerprintReport({
+        snapshot: baseSnapshot,
+        anomalies: goodAnomalies,
+        score: "good",
+      }).includes("Fingerprint Audit [GOOD]"),
+    );
+
+    const badSnapshot: BrowserFingerprintSnapshot = {
+      ...baseSnapshot,
+      webdriver: true,
+      languages: ["fr-FR"],
+      window: { ...baseSnapshot.window, outerHeight: 1213 },
+      webgl: {
+        ...baseSnapshot.webgl,
+        unmaskedRenderer: "ANGLE (Mesa, llvmpipe, OpenGL ES 3.2)",
+      },
+      observedHeaders: { "accept-language": "fr-FR" },
+    };
+    const badCodes = evaluateFingerprintAnomalies(badSnapshot).map((a) => a.code);
+    assert.ok(badCodes.includes("WEBDRIVER_EXPOSED"));
+    assert.ok(badCodes.includes("LANGUAGES_SINGLE_ENTRY"));
+    assert.ok(badCodes.includes("ACCEPT_LANGUAGE_BARE"));
+    assert.ok(badCodes.includes("WINDOW_EXCEEDS_SCREEN"));
+    assert.ok(badCodes.includes("WEBGL_SOFTWARE_RENDERER"));
+    assert.equal(computeFingerprintScore(evaluateFingerprintAnomalies(badSnapshot)), "fail");
+  });
+
+  it("parses sandbox options, sanitizes network headers, and renders redacted repro scripts", () => {
+    const defaults = parseSandboxOptions([], {});
+    assert.equal(defaults.isolated, false);
+    assert.equal(defaults.loadCookies, true);
+    assert.equal(defaults.recordActions, true);
+    assert.equal(defaults.trace, true);
+    assert.equal(defaults.timeoutMs, 30 * 60_000);
+
+    const pureOpts = parseSandboxOptions(
+      ["--pure", "--isolated", "--fingerprint", "--url=https://example.com/login", "--timeout=0s"],
+      {},
+    );
+    assert.equal(pureOpts.pure, true);
+    assert.equal(pureOpts.isolated, true);
+    assert.equal(pureOpts.loadCookies, false);
+    assert.equal(pureOpts.recordActions, false);
+    assert.equal(pureOpts.trace, false);
+    assert.equal(pureOpts.fingerprint, true);
+    assert.equal(pureOpts.timeoutMs, 0);
+    assert.equal(pureOpts.url, "https://example.com/login");
+
+    assert.throws(() => parseSandboxOptions(["--url=ftp://invalid.example"], {}));
+
+    const cleanHeaders = sanitizeNetworkHeaders({
+      Authorization: "Bearer topsecret",
+      Cookie: "session=abc123",
+      "Set-Cookie": "cf_clearance=xyz; Path=/\nsession_id=secret; HttpOnly",
+      "Accept-Language": "fr-FR,fr;q=0.9",
+    });
+    assert.equal(cleanHeaders.authorization, "[REDACTED]");
+    assert.equal(cleanHeaders.cookie, "[REDACTED]");
+    assert.equal(cleanHeaders["set-cookie"], "[cookie-names: cf_clearance, session_id]");
+    assert.equal(cleanHeaders["accept-language"], "fr-FR,fr;q=0.9");
+
+    const gotoLine = formatPatchrightActionLine({
+      timestamp: "2026-12-31T00:00:00.000Z",
+      tabId: 1,
+      type: "goto",
+      url: "https://example.com/login",
+    });
+    assert.ok(gotoLine.includes("page.goto('https://example.com/login'"));
+
+    const clickLine = formatPatchrightActionLine({
+      timestamp: "2026-12-31T00:00:00.000Z",
+      tabId: 1,
+      type: "click",
+      url: "https://example.com/login",
+      candidates: [
+        { kind: "testId", value: "login-btn" },
+        { kind: "role", role: "button", value: "Sign in" },
+      ],
+    });
+    assert.ok(clickLine.includes("page.getByTestId('login-btn').click();"));
+    assert.ok(clickLine.includes("// alt: page.getByRole('button', { name: 'Sign in' })"));
+
+    const script = renderReproScript(
+      [
+        {
+          timestamp: "2026-12-31T00:00:00.000Z",
+          tabId: 1,
+          type: "change",
+          url: "https://example.com/login",
+          tag: "input",
+          inputType: "email",
+          value: "user@example.com",
+          candidates: [{ kind: "label", value: "Email" }],
+        },
+        {
+          timestamp: "2026-12-31T00:00:00.000Z",
+          tabId: 1,
+          type: "change",
+          url: "https://example.com/login",
+          tag: "input",
+          inputType: "password",
+          redacted: true,
+          valueLength: 12,
+          candidates: [{ kind: "id", value: "pwd" }],
+        },
+      ],
+      {
+        runId: "run-20261231-000000-0001",
+        startUrl: "https://example.com/login",
+        recordedAt: "2026-12-31T00:00:00.000Z",
+      },
+    );
+    assert.ok(script.includes("page.getByLabel('Email').fill('user@example.com');"));
+    assert.ok(script.includes("process.env.SECRET_VALUE"));
+    assert.ok(script.includes("length=12"));
   });
 });

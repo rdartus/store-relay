@@ -62,6 +62,34 @@ export interface CoreRuntimeConfig {
   remoteUiUrl: string;
   humanInterventionTimeoutMs: number;
   notifyWebhookUrl?: string;
+  locale: string;
+  acceptLanguages?: string[];
+  timezoneId: string;
+}
+
+export function parseAcceptLanguagesEnv(
+  value: string | undefined,
+): string[] | undefined {
+  if (value === undefined || value.trim() === "") {
+    return undefined;
+  }
+  const items = value
+    .split(",")
+    .map((item) => item.trim().split(";")[0].trim())
+    .filter((item) => item.length > 0);
+  if (items.length === 0) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const item of items) {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(item);
+    }
+  }
+  return deduped;
 }
 
 export function parseBooleanEnv(
@@ -288,5 +316,8 @@ export function loadCoreRuntimeConfig(
       remoteUiEnabled ? 300_000 : 0,
     ),
     notifyWebhookUrl,
+    locale: env.BROWSER_LOCALE?.trim() || "fr-FR",
+    acceptLanguages: parseAcceptLanguagesEnv(env.BROWSER_ACCEPT_LANGUAGES),
+    timezoneId: env.BROWSER_TIMEZONE?.trim() || env.TZ?.trim() || "Europe/Paris",
   };
 }

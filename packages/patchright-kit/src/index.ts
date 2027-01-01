@@ -2,6 +2,7 @@ export {
   SecretValue,
   loadCoreRuntimeConfig,
   loadJsonConfig,
+  parseAcceptLanguagesEnv,
   parseAngleBackend,
   parseBooleanEnv,
   parseDurationMs,
@@ -29,9 +30,13 @@ export {
   DEFAULT_VIEWPORT,
   StealthBrowserManager,
   buildChromiumArgs,
+  buildDefaultAcceptLanguages,
+  buildIgnoreDefaultArgs,
   cleanStaleChromiumLocks,
   computeViewport,
   createStealthContext,
+  seedProfileLanguagePreferences,
+  toPosixUtf8Locale,
   type BrowserContextOptions,
   type ViewportSize,
   type ViewportVariance,
@@ -63,6 +68,8 @@ export {
   findFirstVisible,
   formatSelector,
   formatSelectorChain,
+  gotoTracked,
+  gotoWithChallengeGuard,
   isAnyVisible,
   resolveSelector,
   resolveSiteUrl,
@@ -70,13 +77,32 @@ export {
   type AriaRole,
   type EnsureConditionOptions,
   type FindSelectorOptions,
+  type GotoWaitUntil,
+  type GotoWithChallengeGuardOptions,
+  type GuardedNavigationResult,
   type MatchedSelector,
   type SelectorChain,
   type SelectorRoot,
   type SelectorSpec,
   type SelectorSurface,
+  type TrackedNavigation,
   type WaitForDomStableOptions,
 } from "./nav.js";
+
+export {
+  resolveCloudflareTurnstile,
+  type CloudflareTurnstileOutcome,
+  type ResolveCloudflareTurnstileOptions,
+} from "./cloudflare.js";
+
+export {
+  HttpStatusError,
+  MAX_RETRY_AFTER_MS,
+  NON_RETRYABLE_STATUSES,
+  TRANSIENT_STATUSES,
+  assertOkOrThrowHttpStatus,
+  parseRetryAfterMs,
+} from "./http.js";
 
 export {
   Humanizer,
@@ -197,3 +223,28 @@ export {
   type SannysoftEntry,
   type SannysoftReport,
 } from "./observability/sannysoft.js";
+
+export {
+  collectBrowserFingerprint,
+  computeFingerprintScore,
+  evaluateFingerprintAnomalies,
+  formatFingerprintReport,
+  pickObservedFingerprintHeaders,
+  type BrowserFingerprintSnapshot,
+  type CollectFingerprintOptions,
+  type FingerprintAnomaly,
+  type FingerprintAuditReport,
+} from "./observability/fingerprint.js";
+
+export {
+  formatPatchrightActionLine,
+  parseSandboxOptions,
+  renderReproScript,
+  runVncSandbox,
+  sanitizeNetworkHeaders,
+  type RecordedSandboxAction,
+  type RunVncSandboxOptions,
+  type SandboxOptions,
+  type SelectorCandidate,
+  type VncSandboxResult,
+} from "./observability/sandbox.js";
